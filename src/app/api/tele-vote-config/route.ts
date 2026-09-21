@@ -114,23 +114,38 @@ export async function GET(request: Request) {
 
     // Handle fetching voters
     if (action === 'voters') {
-      let teleVoters: { user_name: string; option_ids: number[] | string }[] = [];
+      let teleVoters: { user_name: string; option_ids: number[] | string; choice?: string; platform?: string }[] = [];
+      let absentVoters: { user_name: string; option_ids: number[] | string; choice?: string; platform?: string }[] = [];
+      let rawActiveVote: any = null;
 
       if (isThirdParty) {
         const thirdPartyData = await fetchThirdPartyData();
         if (thirdPartyData) {
-          const benchNames = parseBenchNames(thirdPartyData.bench);
-          if (benchNames.length > 0) {
-            teleVoters = benchNames.map(name => ({
-              user_name: name,
-              option_ids: [1]
-            }));
-          } else {
-            const activeVote = thirdPartyData.activeVote;
-            if (activeVote && activeVote.votes) {
-              teleVoters = Object.values(activeVote.votes).map((v: any) => ({
+          rawActiveVote = thirdPartyData.activeVote || null;
+          const activeVote = thirdPartyData.activeVote;
+
+          if (activeVote && activeVote.votes && typeof activeVote.votes === 'object' && Object.keys(activeVote.votes).length > 0) {
+            Object.values(activeVote.votes).forEach((v: any) => {
+              const opts = Array.isArray(v.options) ? v.options : [];
+              const isAbsent = opts.includes(0) || opts.includes('0') || v.choice === '0' || v.optionIndex === 0;
+              const voterObj = {
                 user_name: v.name || 'Unknown',
-                option_ids: Array.isArray(v.options) ? v.options : []
+                option_ids: opts,
+                choice: v.choice,
+                platform: v.platform
+              };
+              if (isAbsent) {
+                absentVoters.push(voterObj);
+              } else {
+                teleVoters.push(voterObj);
+              }
+            });
+          } else {
+            const benchNames = parseBenchNames(thirdPartyData.bench);
+            if (benchNames.length > 0) {
+              teleVoters = benchNames.map(name => ({
+                user_name: name,
+                option_ids: [1]
               }));
             }
           }
@@ -141,7 +156,19 @@ export async function GET(request: Request) {
           query = query.eq('poll_id', pollId);
         }
         const { data: voters } = await query.order('updated_at', { ascending: false });
-        teleVoters = voters || [];
+        (voters || []).forEach((v: any) => {
+          let optionIds: number[] = [];
+          if (Array.isArray(v.option_ids)) optionIds = v.option_ids;
+          else if (typeof v.option_ids === 'string') {
+            try { optionIds = JSON.parse(v.option_ids); } catch (e) {}
+          }
+          const mainOptIndex = optionIds[0] ?? 1;
+          if (mainOptIndex === 0) {
+            absentVoters.push(v);
+          } else {
+            teleVoters.push(v);
+          }
+        });
       }
 
       const appVoters: string[] = Array.isArray(savedConfig.custom_voters) ? savedConfig.custom_voters : [];
@@ -158,7 +185,9 @@ export async function GET(request: Request) {
       return NextResponse.json({
         teleVoters,
         appVoters,
-        voters: mergedVoters
+        voters: mergedVoters,
+        absentVoters,
+        activeVote: rawActiveVote
       });
     }
 
@@ -170,9 +199,7 @@ export async function GET(request: Request) {
         const benchNames = parseBenchNames(thirdPartyData.bench);
 
         let totalSum = 0;
-        if (benchNames.length > 0) {
-          totalSum = benchNames.length;
-        } else if (activeVote && activeVote.votes && typeof activeVote.votes === 'object') {
+        if (activeVote && activeVote.votes && typeof activeVote.votes === 'object' && Object.keys(activeVote.votes).length > 0) {
           Object.values(activeVote.votes).forEach((v: any) => {
             const opts = Array.isArray(v.options) ? v.options : [];
             opts.forEach((num: any) => {
@@ -180,6 +207,8 @@ export async function GET(request: Request) {
               if (val > 0) totalSum += val;
             });
           });
+        } else if (benchNames.length > 0) {
+          totalSum = benchNames.length;
         }
 
         const configFromThirdParty: TeleVoteConfig = {
@@ -193,7 +222,8 @@ export async function GET(request: Request) {
           show_vote: savedConfig.show_vote ?? true,
           provider: 'third_party',
           total_voters: totalSum,
-          custom_voters: savedConfig.custom_voters
+          custom_voters: savedConfig.custom_voters,
+          activeVote: activeVote || null
         };
         return NextResponse.json({ data: configFromThirdParty });
       }

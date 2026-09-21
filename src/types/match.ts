@@ -39,6 +39,7 @@ export interface TeleVoteConfig {
   provider?: 'internal' | 'third_party';
   total_voters?: number;
   custom_voters?: string[];
+  activeVote?: any;
 }
 
 

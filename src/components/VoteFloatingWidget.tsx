@@ -24,6 +24,7 @@ export default function VoteFloatingWidget({ initialVoteConfig, initialMatchData
   const [playerConfigs, setPlayerConfigs] = useState<{ id?: string; name: string; subNames?: string[] }[]>([]);
   const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
   const [appVoters, setAppVoters] = useState<string[]>([]);
+  const [absentVoters, setAbsentVoters] = useState<string[]>([]);
   const [copiedZaloCmd, setCopiedZaloCmd] = useState<boolean>(false);
 
   const filteredWidgetSuggestions = useMemo(() => {
@@ -88,23 +89,62 @@ export default function VoteFloatingWidget({ initialVoteConfig, initialMatchData
         const provider = cfg?.provider || voteConfig?.provider;
         const vRes = await fetch(`/api/tele-vote-config?action=voters&provider=${provider || 'third_party'}&t=${Date.now()}`, { cache: 'no-store' });
         const vData = await vRes.json();
-        const votersList = vData.teleVoters || vData.voters || [];
-        const names: string[] = [];
-        votersList.forEach((v: { user_name: string; option_ids: number[] | string; is_app?: boolean }) => {
-          if (v.is_app) return;
-          let optionIds: number[] = [];
-          if (Array.isArray(v.option_ids)) optionIds = v.option_ids;
-          else if (typeof v.option_ids === 'string') {
-            try { optionIds = JSON.parse(v.option_ids); } catch (e) {}
-          }
-          const mainOptIndex = optionIds[0] ?? 1;
-          if (mainOptIndex === 0) return;
-          const count = mainOptIndex > 0 ? mainOptIndex : 1;
-          for (let i = 0; i < count; i++) {
-            names.push(i === 0 ? v.user_name : `${v.user_name} ${i}`);
-          }
-        });
-        if (isMounted) setThirdPartyVoters(names);
+
+        // 1. Lọc danh sách vắng mặt (options: [0]) và đi đá từ activeVote
+        const activeVoteData = vData.activeVote || cfg?.activeVote || voteConfig?.activeVote;
+        const absentNames: string[] = [];
+        const attendingNames: string[] = [];
+
+        if (activeVoteData?.votes && typeof activeVoteData.votes === 'object') {
+          Object.values(activeVoteData.votes).forEach((v: any) => {
+            const opts = Array.isArray(v.options) ? v.options : [];
+            const isAbsent = opts.includes(0) || opts.includes('0') || v.choice === '0' || v.optionIndex === 0;
+            const name = v.name || 'Unknown';
+            if (isAbsent) {
+              if (!absentNames.includes(name)) absentNames.push(name);
+            } else {
+              const mainOptIndex = opts[0] ?? 1;
+              const count = mainOptIndex > 0 ? mainOptIndex : 1;
+              for (let i = 0; i < count; i++) {
+                attendingNames.push(i === 0 ? name : `${name} ${i}`);
+              }
+            }
+          });
+        }
+
+        // Lấy thêm absentVoters từ response API nếu có
+        if (Array.isArray(vData.absentVoters)) {
+          vData.absentVoters.forEach((v: any) => {
+            const name = v.user_name || v.name;
+            if (name && !absentNames.includes(name)) {
+              absentNames.push(name);
+            }
+          });
+        }
+
+        if (isMounted) setAbsentVoters(absentNames);
+
+        if (attendingNames.length > 0) {
+          if (isMounted) setThirdPartyVoters(attendingNames);
+        } else {
+          const votersList = vData.teleVoters || vData.voters || [];
+          const names: string[] = [];
+          votersList.forEach((v: { user_name: string; option_ids: number[] | string; is_app?: boolean }) => {
+            if (v.is_app) return;
+            let optionIds: number[] = [];
+            if (Array.isArray(v.option_ids)) optionIds = v.option_ids;
+            else if (typeof v.option_ids === 'string') {
+              try { optionIds = JSON.parse(v.option_ids); } catch (e) {}
+            }
+            const mainOptIndex = optionIds[0] ?? 1;
+            if (mainOptIndex === 0) return;
+            const count = mainOptIndex > 0 ? mainOptIndex : 1;
+            for (let i = 0; i < count; i++) {
+              names.push(i === 0 ? v.user_name : `${v.user_name} ${i}`);
+            }
+          });
+          if (isMounted) setThirdPartyVoters(names);
+        }
       } catch (err) {
         console.error('Error fetching vote widget data:', err);
       } finally {
@@ -632,6 +672,47 @@ export default function VoteFloatingWidget({ initialVoteConfig, initialMatchData
                 ) : (
                   <div style={{ padding: '8px 0', color: '#94a3b8', fontSize: '12px', fontStyle: 'italic' }}>
                     Chưa ghi nhận danh sách bình chọn Telegram
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* List 3: Vắng mặt (Lọc trong activeVote có options: [0]) */}
+            {(isThirdParty || activeTab === 'all' || activeTab === 'telegram') && (
+              <div style={{ marginBottom: '12px' }}>
+                <div style={{ fontSize: '12px', color: '#e11d48', fontWeight: 800, marginBottom: '6px' }}>
+                  Vắng mặt ({absentVoters.length})
+                </div>
+                {isLoading ? (
+                  <div style={{ padding: '8px 0', fontSize: '12px', color: '#64748b', fontStyle: 'italic', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Loader2 size={14} className="vote-spin-icon" color="#e11d48" /> Đang tải danh sách vắng mặt...
+                  </div>
+                ) : absentVoters.length > 0 ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', maxHeight: '140px', overflowY: 'auto' }}>
+                    {absentVoters.map((name, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          background: '#fff1f2',
+                          border: '1px solid #fecdd3',
+                          borderRadius: '16px',
+                          padding: '4px 10px',
+                          fontSize: '11.5px',
+                          color: '#be123c',
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                        }}
+                      >
+                        <span style={{ fontSize: '11px' }}>❌</span>
+                        <span>{name}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ padding: '8px 0', color: '#94a3b8', fontSize: '12px', fontStyle: 'italic' }}>
+                    Chưa có ai báo vắng
                   </div>
                 )}
               </div>
