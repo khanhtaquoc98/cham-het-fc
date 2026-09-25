@@ -45,7 +45,7 @@ export async function getMatchPaymentByMatchId(matchDataId: string): Promise<Mat
 
 export async function updateMatchPayment(
   id: string,
-  updates: { fieldCost?: number; drinkCost?: number; losingTeams?: LosingTeam[]; vehicleCost?: number; vehiclePlayers?: string[] }
+  updates: { fieldCost?: number; drinkCost?: number; losingTeams?: LosingTeam[]; vehicleCost?: number; vehiclePlayers?: string[]; otherCosts?: Record<string, number> }
 ): Promise<MatchPayment | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const row: Record<string, any> = { updated_at: new Date().toISOString() };
@@ -54,13 +54,26 @@ export async function updateMatchPayment(
   if (updates.losingTeams !== undefined) row.losing_teams = updates.losingTeams;
   if (updates.vehicleCost !== undefined) row.vehicle_cost = updates.vehicleCost;
   if (updates.vehiclePlayers !== undefined) row.vehicle_players = updates.vehiclePlayers;
+  if (updates.otherCosts !== undefined) row.other_costs = updates.otherCosts;
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('match_payments')
     .update(row)
     .eq('id', id)
     .select()
     .single();
+
+  if (error && error.message?.includes('other_costs')) {
+    delete row.other_costs;
+    const retry = await supabase
+      .from('match_payments')
+      .update(row)
+      .eq('id', id)
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error || !data) return null;
   return mapRow(data);
@@ -171,7 +184,7 @@ export async function resetPaymentsForMatch(matchDataId: string): Promise<boolea
   const mp = await getMatchPaymentByMatchId(matchDataId);
   if (!mp) return false;
 
-  await updateMatchPayment(mp.id, { fieldCost: 0, drinkCost: 0, losingTeams: [], vehicleCost: 0, vehiclePlayers: [] });
+  await updateMatchPayment(mp.id, { fieldCost: 0, drinkCost: 0, losingTeams: [], vehicleCost: 0, vehiclePlayers: [], otherCosts: {} });
   
   await supabase
     .from('player_payments')
@@ -185,7 +198,10 @@ export async function resetPaymentsForMatch(matchDataId: string): Promise<boolea
  * Tính toán tiền thanh toán cho từng cầu thủ và lưu vào DB.
  * Chỉ gọi khi đã có đủ thông tin (fieldCost, losingTeams).
  */
-export async function calculateAndSavePlayerPayments(matchPaymentId: string): Promise<PlayerPayment[]> {
+export async function calculateAndSavePlayerPayments(
+  matchPaymentId: string,
+  overrideOtherCosts?: Record<string, number>
+): Promise<PlayerPayment[]> {
   const { data: mp } = await supabase
     .from('match_payments')
     .select('*')
@@ -229,6 +245,7 @@ export async function calculateAndSavePlayerPayments(matchPaymentId: string): Pr
       field_amount: number;
       drink_amount: number;
       vehicle_amount: number;
+      other_amount: number;
       total_amount: number;
     }> = [];
     
@@ -236,6 +253,9 @@ export async function calculateAndSavePlayerPayments(matchPaymentId: string): Pr
       const matched = findRegisteredPlayer(player.name, player.telegramHandle, allPlayers);
       const isExcluded = excludedPlayers.includes(player.name);
       const hasVehicle = (matchPayment.vehiclePlayers || []).includes(player.name);
+      const otherAmount = (overrideOtherCosts && overrideOtherCosts[player.name] !== undefined)
+        ? (overrideOtherCosts[player.name] || 0)
+        : ((matchPayment.otherCosts && matchPayment.otherCosts[player.name]) || 0);
       
       const fieldAmount = fieldPerPerson; // Tất cả đều trả tiền sân
       const drinkAmount = isExcluded ? 0 : drinkPerPerson; // Chỉ người được tick trả tiền nước
@@ -249,12 +269,17 @@ export async function calculateAndSavePlayerPayments(matchPaymentId: string): Pr
         field_amount: fieldAmount,
         drink_amount: drinkAmount,
         vehicle_amount: vehicleAmount,
-        total_amount: fieldAmount + drinkAmount + vehicleAmount,
+        other_amount: otherAmount,
+        total_amount: fieldAmount + drinkAmount + vehicleAmount + otherAmount,
       });
     }
     
     if (rows.length > 0) {
-      await supabase.from('player_payments').insert(rows);
+      const { error: insErr } = await supabase.from('player_payments').insert(rows);
+      if (insErr && insErr.message?.includes('other_amount')) {
+        const rowsWithoutOther = rows.map(({ other_amount, ...rest }) => rest);
+        await supabase.from('player_payments').insert(rowsWithoutOther);
+      }
     }
     
     return getPlayerPayments(matchPaymentId);
@@ -286,6 +311,7 @@ export async function calculateAndSavePlayerPayments(matchPaymentId: string): Pr
     field_amount: number;
     drink_amount: number;
     vehicle_amount: number;
+    other_amount: number;
     total_amount: number;
   }> = [];
 
@@ -310,6 +336,9 @@ export async function calculateAndSavePlayerPayments(matchPaymentId: string): Pr
       const playerDrinkAmount = (drinkPercent > 0 && isDrinking) ? drinkPerPerson : 0;
       const hasVehicle = (matchPayment.vehiclePlayers || []).includes(player.name);
       const vehicleAmount = hasVehicle ? (matchPayment.vehicleCost || 0) : 0;
+      const otherAmount = (overrideOtherCosts && overrideOtherCosts[player.name] !== undefined)
+        ? (overrideOtherCosts[player.name] || 0)
+        : ((matchPayment.otherCosts && matchPayment.otherCosts[player.name]) || 0);
 
       rows.push({
         match_payment_id: matchPaymentId,
@@ -319,13 +348,18 @@ export async function calculateAndSavePlayerPayments(matchPaymentId: string): Pr
         field_amount: fieldPerPerson,
         drink_amount: playerDrinkAmount,
         vehicle_amount: vehicleAmount,
-        total_amount: fieldPerPerson + playerDrinkAmount + vehicleAmount,
+        other_amount: otherAmount,
+        total_amount: fieldPerPerson + playerDrinkAmount + vehicleAmount + otherAmount,
       });
     }
   }
 
   if (rows.length > 0) {
-    await supabase.from('player_payments').insert(rows);
+    const { error: insErr } = await supabase.from('player_payments').insert(rows);
+    if (insErr && insErr.message?.includes('other_amount')) {
+      const rowsWithoutOther = rows.map(({ other_amount, ...rest }) => rest);
+      await supabase.from('player_payments').insert(rowsWithoutOther);
+    }
   }
 
   return getPlayerPayments(matchPaymentId);
@@ -391,6 +425,7 @@ function mapRow(row: any): MatchPayment {
     drinkCost: row.drink_cost || 0,
     vehicleCost: row.vehicle_cost || 0,
     vehiclePlayers: row.vehicle_players || [],
+    otherCosts: row.other_costs || {},
     losingTeams: row.losing_teams || [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -408,6 +443,7 @@ function mapPlayerRow(row: any): PlayerPayment {
     fieldAmount: row.field_amount || 0,
     drinkAmount: row.drink_amount || 0,
     vehicleAmount: row.vehicle_amount || 0,
+    otherAmount: row.other_amount || 0,
     totalAmount: row.total_amount || 0,
     isPaid: row.is_paid || false,
     paidAt: row.paid_at,

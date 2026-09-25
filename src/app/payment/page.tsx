@@ -82,6 +82,7 @@ export default function PublicPaymentPage() {
   const invoiceField = selectedPlayers.reduce((s, p) => s + p.fieldAmount, 0);
   const invoiceDrink = selectedPlayers.reduce((s, p) => s + p.drinkAmount, 0);
   const invoiceVehicle = selectedPlayers.reduce((s, p) => s + p.vehicleAmount, 0);
+  const invoiceOther = selectedPlayers.reduce((s, p) => s + (p.otherAmount || 0), 0);
 
   if (loading) {
     return (
@@ -376,6 +377,7 @@ export default function PublicPaymentPage() {
                               Sân {formatVND(pp.fieldAmount)}
                               {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
                               {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
+                              {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
                             </div>
                           </div>
                         </div>
@@ -423,6 +425,12 @@ export default function PublicPaymentPage() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#8a8aaa', marginBottom: 4 }}>
                     <span>Tiền xe</span>
                     <span>{formatVND(invoiceVehicle)}</span>
+                  </div>
+                )}
+                {invoiceOther > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#8a8aaa', marginBottom: 4 }}>
+                    <span>Chi phí khác</span>
+                    <span>{formatVND(invoiceOther)}</span>
                   </div>
                 )}
                 <div style={{

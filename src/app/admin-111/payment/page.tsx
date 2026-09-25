@@ -54,6 +54,8 @@ export default function PaymentPage() {
   const [showVehicleModal, setShowVehicleModal] = useState(false);
   const [vehicleCost, setVehicleCost] = useState('');
   const [vehiclePlayers, setVehiclePlayers] = useState<string[]>([]);
+  const [showOtherCostModal, setShowOtherCostModal] = useState(false);
+  const [otherCosts, setOtherCosts] = useState<Record<string, string>>({});
   const [pendingLosingTeams, setPendingLosingTeams] = useState<LosingTeam[]>([]);
 
   // Format number with dots (e.g. 500000 -> "500.000")
@@ -87,6 +89,24 @@ export default function PaymentPage() {
         setDrinkCost(paymentData.matchPayment.drinkCost ? formatNumberInput(paymentData.matchPayment.drinkCost.toString()) : '');
         setVehicleCost(paymentData.matchPayment.vehicleCost ? formatNumberInput(paymentData.matchPayment.vehicleCost.toString()) : '');
         setVehiclePlayers(paymentData.matchPayment.vehiclePlayers || []);
+
+        // Rebuild otherCosts
+        const oc: Record<string, string> = {};
+        if (paymentData.playerPayments) {
+          for (const pp of paymentData.playerPayments) {
+            if (pp.otherAmount && pp.otherAmount > 0) {
+              oc[pp.playerName] = formatNumberInput(pp.otherAmount.toString());
+            }
+          }
+        }
+        if (paymentData.matchPayment.otherCosts) {
+          for (const [pName, amt] of Object.entries(paymentData.matchPayment.otherCosts)) {
+            if (amt > 0 && !oc[pName]) {
+              oc[pName] = formatNumberInput(amt.toString());
+            }
+          }
+        }
+        setOtherCosts(oc);
         
         let lt = paymentData.matchPayment.losingTeams || [];
         if (lt.length === 0 && matchData?.teams?.length === 1) {
@@ -239,19 +259,44 @@ export default function PaymentPage() {
 
   const handleConfirmVehicleModal = () => {
     setShowVehicleModal(false);
-    executeSave(pendingLosingTeams);
+    setShowOtherCostModal(true);
   };
 
   const handleSkipVehicleModal = () => {
     setShowVehicleModal(false);
     setVehicleCost('');
     setVehiclePlayers([]);
-    executeSave(pendingLosingTeams);
+    setShowOtherCostModal(true);
   };
 
-  const executeSave = async (finalLosingTeams: LosingTeam[]) => {
+  const handleConfirmOtherCostModal = () => {
+    setShowOtherCostModal(false);
+    const clean: Record<string, number> = {};
+    for (const [pName, valStr] of Object.entries(otherCosts)) {
+      const amt = parseInt(parseFormattedNumber(valStr)) || 0;
+      if (amt > 0) clean[pName] = amt;
+    }
+    executeSave(pendingLosingTeams, clean);
+  };
+
+  const handleSkipOtherCostModal = () => {
+    setShowOtherCostModal(false);
+    setOtherCosts({});
+    executeSave(pendingLosingTeams, {});
+  };
+
+  const executeSave = async (finalLosingTeams: LosingTeam[], customOtherCosts?: Record<string, number>) => {
     setSaving(true);
     try {
+      const activeOtherCosts: Record<string, number> = customOtherCosts !== undefined ? customOtherCosts : (() => {
+        const clean: Record<string, number> = {};
+        for (const [pName, valStr] of Object.entries(otherCosts)) {
+          const amt = parseInt(parseFormattedNumber(valStr)) || 0;
+          if (amt > 0) clean[pName] = amt;
+        }
+        return clean;
+      })();
+
       const res = await fetch('/api/payment', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -260,6 +305,7 @@ export default function PaymentPage() {
           drinkCost: parseInt(parseFormattedNumber(drinkCost)) || 0,
           vehicleCost: parseInt(parseFormattedNumber(vehicleCost)) || 0,
           vehiclePlayers: vehiclePlayers,
+          otherCosts: activeOtherCosts,
           losingTeams: finalLosingTeams,
         }),
       });
@@ -291,6 +337,7 @@ export default function PaymentPage() {
       setDrinkCost('');
       setVehicleCost('');
       setVehiclePlayers([]);
+      setOtherCosts({});
       setScores({});
       setLosingTeams([]);
       toast.success('Đã xoá trắng dữ liệu!');
@@ -872,6 +919,7 @@ export default function PaymentPage() {
                           Sân {formatVND(pp.fieldAmount)}
                           {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
                           {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
+                          {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
                         </div>
                       </div>
                     </div>
@@ -946,6 +994,12 @@ export default function PaymentPage() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                       <span style={{ fontSize: 13, color: '#666' }}>Tiền xe</span>
                       <span style={{ fontSize: 13, fontWeight: 700, color: '#1976d2' }}>{formatVND(paymentModal.pp.vehicleAmount)}</span>
+                    </div>
+                  )}
+                  {paymentModal.pp.otherAmount > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span style={{ fontSize: 13, color: '#666' }}>Chi phí khác</span>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: '#e65100' }}>{formatVND(paymentModal.pp.otherAmount)}</span>
                     </div>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px dashed #e0e0e0', marginTop: 4 }}>
@@ -1243,6 +1297,118 @@ export default function PaymentPage() {
                 disabled={!vehicleCost || vehiclePlayers.length === 0}
                 style={{ flex: 2, padding: '12px', background: (!vehicleCost || vehiclePlayers.length === 0) ? '#ccc' : 'linear-gradient(135deg, #1976d2, #2196f3)', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: (!vehicleCost || vehiclePlayers.length === 0) ? 'not-allowed' : 'pointer', color: 'white', transition: 'all 0.2s' }}
               >
+                Tiếp tục ➔
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Other Cost Modal */}
+      {showOtherCostModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
+          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 40px rgba(0,0,0,0.2)', maxHeight: '90vh' }}>
+            <div style={{ padding: '20px', borderBottom: '1px solid #eee' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1a1a2e' }}>💸 Chi phí khác</h3>
+              <p style={{ margin: '8px 0 0', fontSize: 13, color: '#666' }}>
+                Mặc định bỏ chọn. Nếu có thành viên phát sinh chi phí riêng (tiền mua tất, đồ ăn, v.v.), tick chọn và nhập số tiền kế bên để cộng vào số tiền người đó phải trả.
+              </p>
+            </div>
+            
+            <div style={{ padding: '0 20px', overflowY: 'auto', flex: 1 }}>
+              {(matchInfo?.teams || []).map(team => (
+                <div key={team.name} style={{ marginTop: 16 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#e65100', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {team.name === 'HOME' ? '⚪' : team.name === 'AWAY' ? '⚫' : '🟠'} {team.name} ({team.players.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {team.players.map(p => {
+                      const isSelected = otherCosts[p.name] !== undefined;
+                      return (
+                        <div
+                          key={p.name}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '8px 12px',
+                            background: isSelected ? 'rgba(230,81,0,0.06)' : '#f5f5f5',
+                            borderRadius: 8,
+                            border: `1px solid ${isSelected ? 'rgba(230,81,0,0.25)' : '#eee'}`,
+                            transition: 'all 0.15s',
+                          }}
+                        >
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', flex: 1, margin: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setOtherCosts(prev => ({ ...prev, [p.name]: '' }));
+                                } else {
+                                  setOtherCosts(prev => {
+                                    const next = { ...prev };
+                                    delete next[p.name];
+                                    return next;
+                                  });
+                                }
+                              }}
+                              style={{ width: 18, height: 18, cursor: 'pointer', accentColor: '#e65100' }}
+                            />
+                            <span style={{ fontSize: 14, fontWeight: isSelected ? 700 : 400, color: isSelected ? '#bf360c' : '#555' }}>
+                              {p.name}
+                            </span>
+                          </label>
+
+                          {isSelected && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="VD: 30.000"
+                                value={otherCosts[p.name] || ''}
+                                autoFocus
+                                onChange={(e) => {
+                                  const val = formatNumberInput(e.target.value);
+                                  setOtherCosts(prev => ({ ...prev, [p.name]: val }));
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  width: 110,
+                                  padding: '6px 10px',
+                                  borderRadius: 6,
+                                  border: '1.5px solid #e65100',
+                                  fontSize: 13,
+                                  fontWeight: 700,
+                                  textAlign: 'right',
+                                  background: 'white',
+                                  color: '#bf360c',
+                                  outline: 'none',
+                                }}
+                              />
+                              <span style={{ fontSize: 12, fontWeight: 700, color: '#e65100' }}>đ</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ padding: '20px', borderTop: '1px solid #eee', display: 'flex', gap: '12px', marginTop: 16 }}>
+              <button 
+                onClick={handleSkipOtherCostModal}
+                style={{ flex: 1, padding: '12px', background: '#f5f5f5', border: '1px solid #ddd', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', color: '#4a4a6a' }}
+              >
+                Bỏ qua
+              </button>
+              <button 
+                onClick={handleConfirmOtherCostModal}
+                style={{ flex: 2, padding: '12px', background: 'linear-gradient(135deg, #e65100, #ff9800)', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', color: 'white', transition: 'all 0.2s' }}
+              >
                 Đồng ý & Lưu
               </button>
             </div>
@@ -1332,7 +1498,13 @@ export default function PaymentPage() {
                 lineHeight: 1.7,
                 border: '1px solid #eee',
               }}>
-                <div><b>Tiền sân:</b> {formatVND(parseInt(parseFormattedNumber(fieldCost)) || 0)} | <b>Tiền nước:</b> {formatVND(parseInt(parseFormattedNumber(drinkCost)) || 0)}{vehicleCost && ` | `}<b>{vehicleCost ? 'Tiền xe:' : ''}</b>{vehicleCost ? ` ${formatVND(parseInt(parseFormattedNumber(vehicleCost)) || 0)}/người` : ''}</div>
+                <div>
+                  <b>Tiền sân:</b> {formatVND(parseInt(parseFormattedNumber(fieldCost)) || 0)} | <b>Tiền nước:</b> {formatVND(parseInt(parseFormattedNumber(drinkCost)) || 0)}
+                  {vehicleCost && ` | `}<b>{vehicleCost ? 'Tiền xe:' : ''}</b>{vehicleCost ? ` ${formatVND(parseInt(parseFormattedNumber(vehicleCost)) || 0)}/người` : ''}
+                  {Object.values(otherCosts).some(v => (parseInt(parseFormattedNumber(v)) || 0) > 0) && (
+                    <> | <b>Chi phí khác:</b> {formatVND(Object.values(otherCosts).reduce((s, v) => s + (parseInt(parseFormattedNumber(v)) || 0), 0))}</>
+                  )}
+                </div>
                 <div><b>Đã thanh toán:</b> {paidCount}/{playerPayments.length} người ({formatVND(paidAmount)})</div>
                 {playerPayments.length - paidCount > 0 && (
                   <div style={{ color: '#c62828', fontWeight: 700 }}>

@@ -43,6 +43,7 @@ export async function PUT(request: Request) {
     if (body.losingTeams !== undefined) updates.losingTeams = body.losingTeams;
     if (body.vehicleCost !== undefined) updates.vehicleCost = body.vehicleCost;
     if (body.vehiclePlayers !== undefined) updates.vehiclePlayers = body.vehiclePlayers;
+    if (body.otherCosts !== undefined) updates.otherCosts = body.otherCosts;
 
     const updated = await updateMatchPayment(mp.id, updates);
     if (!updated) {
@@ -51,7 +52,7 @@ export async function PUT(request: Request) {
 
     // Recalculate player payments nếu có đủ thông tin
     if (updated.fieldCost > 0 && updated.losingTeams.length > 0) {
-      await calculateAndSavePlayerPayments(updated.id);
+      await calculateAndSavePlayerPayments(updated.id, updates.otherCosts);
     }
 
     const summary = await getPaymentSummary();

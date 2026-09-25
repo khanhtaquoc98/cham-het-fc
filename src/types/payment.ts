@@ -5,6 +5,7 @@ export interface MatchPayment {
   drinkCost: number;      // tiền nước (VND)
   vehicleCost: number;    // tiền xe (VND)
   vehiclePlayers: string[]; // danh sách tên cầu thủ đi xe
+  otherCosts?: Record<string, number>; // chi phí khác từng người (VND): { [playerName]: amount }
   losingTeams: LosingTeam[];
   createdAt: string;
   updatedAt: string;
@@ -26,6 +27,7 @@ export interface PlayerPayment {
   fieldAmount: number;    // tiền sân (VND)
   drinkAmount: number;    // tiền nước (VND)
   vehicleAmount: number;  // tiền xe (VND)
+  otherAmount: number;    // chi phí khác (VND)
   totalAmount: number;
   isPaid: boolean;
   paidAt: string | null;
