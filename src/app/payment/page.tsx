@@ -61,8 +61,6 @@ export default function PublicPaymentPage() {
   }, [fetchData]);
 
   const toggleSelect = (id: string) => {
-    const p = playerPayments.find(item => item.id === id);
-    if (p && (p.isPaid || p.totalAmount === 0)) return;
     setSelectedIds(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -233,7 +231,7 @@ export default function PublicPaymentPage() {
             {summary!.matchPayment!.vehicleCost > 0 && (
               <div>
                 <div style={{ fontSize: 10, color: '#8a8aaa', textTransform: 'uppercase', letterSpacing: 1 }}>Xe</div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: '#1976d2' }}>{formatVND(summary!.matchPayment!.vehicleCost)}/ng</div>
+              
               </div>
             )}
           </div>
@@ -371,21 +369,15 @@ export default function PublicPaymentPage() {
                           <div style={{ textAlign: 'right' }}>
                             <div style={{
                               fontSize: 14, fontWeight: 700,
-                              color: pp.totalAmount === 0 ? '#8a8aaa' : (pp.isPaid ? '#2e7d32' : '#c62828'),
+                              color: pp.isPaid ? '#2e7d32' : '#c62828',
                             }}>
-                              {pp.totalAmount === 0 ? '0đ (Miễn phí)' : formatVND(pp.totalAmount)}
+                              {formatVND(pp.totalAmount)}
                             </div>
                             <div style={{ fontSize: 10, color: '#8a8aaa' }}>
-                              {pp.totalAmount === 0 ? (
-                                'Không chia tiền'
-                              ) : (
-                                <>
-                                  Sân {formatVND(pp.fieldAmount)}
-                                  {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
-                                  {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
-                                  {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
-                                </>
-                              )}
+                              Sân {formatVND(pp.fieldAmount)}
+                              {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
+                              {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
+                              {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
                             </div>
                           </div>
                         </div>
