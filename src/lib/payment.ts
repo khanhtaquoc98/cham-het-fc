@@ -200,7 +200,15 @@ export async function resetPaymentsForMatch(matchDataId: string): Promise<boolea
  */
 export async function calculateAndSavePlayerPayments(
   matchPaymentId: string,
-  overrideOtherCosts?: Record<string, number>
+  overrideOtherCosts?: Record<string, number>,
+  customPlayers?: Array<{
+    playerName: string;
+    fieldAmount: number;
+    drinkAmount: number;
+    vehicleAmount: number;
+    otherAmount: number;
+    totalAmount: number;
+  }>
 ): Promise<PlayerPayment[]> {
   const { data: mp } = await supabase
     .from('match_payments')
@@ -216,6 +224,78 @@ export async function calculateAndSavePlayerPayments(
 
   const allPlayers = await getPlayers();
 
+  // If customPlayers is provided (from the new all-in-one table modal)
+  if (customPlayers && customPlayers.length > 0) {
+    const existingPayments = await getPlayerPayments(matchPaymentId);
+    const existingMap = new Map(existingPayments.map(p => [p.playerName, p]));
+
+    // Xóa player_payments cũ
+    await supabase
+      .from('player_payments')
+      .delete()
+      .eq('match_payment_id', matchPaymentId);
+
+    const rows: Array<{
+      match_payment_id: string;
+      player_name: string;
+      player_id: string | null;
+      team_name: string;
+      field_amount: number;
+      drink_amount: number;
+      vehicle_amount: number;
+      other_amount: number;
+      total_amount: number;
+      is_paid: boolean;
+      paid_at: string | null;
+      payment_method: string;
+    }> = [];
+
+    for (const cp of customPlayers) {
+      let teamName = matchData.teams[0]?.name || 'HOME';
+      let foundPlayer = null;
+      for (const t of matchData.teams) {
+        const p = t.players.find(tp => tp.name === cp.playerName);
+        if (p) {
+          teamName = t.name;
+          foundPlayer = p;
+          break;
+        }
+      }
+      const matched = findRegisteredPlayer(cp.playerName, foundPlayer?.telegramHandle, allPlayers);
+      const existing = existingMap.get(cp.playerName);
+
+      const isZero = cp.totalAmount === 0;
+      const isPaid = isZero ? true : (existing?.isPaid || false);
+      const paymentMethod = isZero ? 'free' : (existing?.paymentMethod || 'unpaid');
+      const paidAt = isZero ? null : (existing?.paidAt || null);
+
+      rows.push({
+        match_payment_id: matchPaymentId,
+        player_name: cp.playerName,
+        player_id: matched?.id || null,
+        team_name: teamName,
+        field_amount: cp.fieldAmount,
+        drink_amount: cp.drinkAmount,
+        vehicle_amount: cp.vehicleAmount,
+        other_amount: cp.otherAmount,
+        total_amount: cp.totalAmount,
+        is_paid: isPaid,
+        paid_at: paidAt,
+        payment_method: paymentMethod,
+      });
+    }
+
+    if (rows.length > 0) {
+      const { error: insErr } = await supabase.from('player_payments').insert(rows);
+      if (insErr && insErr.message?.includes('other_amount')) {
+        const rowsWithoutOther = rows.map(({ other_amount, ...rest }) => rest);
+        await supabase.from('player_payments').insert(rowsWithoutOther);
+      }
+    }
+
+    return getPlayerPayments(matchPaymentId);
+  }
+
   if (matchData.teams.length === 1) {
     const team = matchData.teams[0];
     const teamNameUpper = team.name.toUpperCase();
@@ -225,11 +305,11 @@ export async function calculateAndSavePlayerPayments(
     const excludedPlayers = losingInfo?.excludedPlayers || [];
     
     const totalCount = team.players.length;
-    const drinkingPlayers = team.players.filter(p => !excludedPlayers.includes(p.name));
-    const drinkingCount = drinkingPlayers.length;
+    const payingPlayers = team.players.filter(p => !excludedPlayers.includes(p.name));
+    const payingCount = payingPlayers.length;
     
-    const fieldPerPerson = totalCount > 0 ? Math.ceil(matchPayment.fieldCost / totalCount) : 0;
-    const drinkPerPerson = drinkingCount > 0 ? Math.ceil(matchPayment.drinkCost / drinkingCount) : 0;
+    const fieldPerPerson = payingCount > 0 ? Math.ceil(matchPayment.fieldCost / payingCount) : 0;
+    const drinkPerPerson = payingCount > 0 ? Math.ceil(matchPayment.drinkCost / payingCount) : 0;
     
     // Xóa player_payments cũ
     await supabase
@@ -247,6 +327,8 @@ export async function calculateAndSavePlayerPayments(
       vehicle_amount: number;
       other_amount: number;
       total_amount: number;
+      is_paid?: boolean;
+      payment_method?: string;
     }> = [];
     
     for (const player of team.players) {
@@ -257,9 +339,10 @@ export async function calculateAndSavePlayerPayments(
         ? (overrideOtherCosts[player.name] || 0)
         : ((matchPayment.otherCosts && matchPayment.otherCosts[player.name]) || 0);
       
-      const fieldAmount = fieldPerPerson; // Tất cả đều trả tiền sân
-      const drinkAmount = isExcluded ? 0 : drinkPerPerson; // Chỉ người được tick trả tiền nước
+      const fieldAmount = isExcluded ? 0 : fieldPerPerson; // Người bị bỏ chọn không phải chia tiền sân
+      const drinkAmount = isExcluded ? 0 : drinkPerPerson; // Người bị bỏ chọn không phải chia tiền nước
       const vehicleAmount = hasVehicle ? (matchPayment.vehicleCost || 0) : 0;
+      const totalAmount = fieldAmount + drinkAmount + vehicleAmount + otherAmount;
       
       rows.push({
         match_payment_id: matchPaymentId,
@@ -270,7 +353,9 @@ export async function calculateAndSavePlayerPayments(
         drink_amount: drinkAmount,
         vehicle_amount: vehicleAmount,
         other_amount: otherAmount,
-        total_amount: fieldAmount + drinkAmount + vehicleAmount + otherAmount,
+        total_amount: totalAmount,
+        is_paid: totalAmount === 0,
+        payment_method: totalAmount === 0 ? 'free' : 'unpaid',
       });
     }
     
@@ -382,7 +467,10 @@ export async function getPaymentSummary(): Promise<PaymentSummary> {
 
   const playerPayments = await getPlayerPayments(matchPayment.id);
   const totalPlayers = matchData.teams.reduce((s, t) => s + t.players.length, 0);
-  const fieldPerPerson = totalPlayers > 0 ? Math.ceil(matchPayment.fieldCost / totalPlayers) : 0;
+  const payingPlayer = playerPayments.find(p => p.fieldAmount > 0);
+  const fieldPerPerson = payingPlayer
+    ? payingPlayer.fieldAmount
+    : (totalPlayers > 0 ? Math.ceil(matchPayment.fieldCost / totalPlayers) : 0);
 
   const isReady = matchPayment.fieldCost > 0
     && matchPayment.losingTeams.length > 0

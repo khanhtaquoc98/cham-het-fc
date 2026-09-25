@@ -50,8 +50,10 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
     }
 
-    // Recalculate player payments nếu có đủ thông tin
-    if (updated.fieldCost > 0 && updated.losingTeams.length > 0) {
+    // Recalculate player payments nếu có đủ thông tin hoặc có customPlayers từ table
+    if (body.customPlayers && body.customPlayers.length > 0) {
+      await calculateAndSavePlayerPayments(updated.id, updates.otherCosts, body.customPlayers);
+    } else if (updated.fieldCost > 0 && updated.losingTeams.length > 0) {
       await calculateAndSavePlayerPayments(updated.id, updates.otherCosts);
     }
 

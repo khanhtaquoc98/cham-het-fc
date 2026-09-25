@@ -61,6 +61,8 @@ export default function PublicPaymentPage() {
   }, [fetchData]);
 
   const toggleSelect = (id: string) => {
+    const p = playerPayments.find(item => item.id === id);
+    if (p && (p.isPaid || p.totalAmount === 0)) return;
     setSelectedIds(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -369,15 +371,21 @@ export default function PublicPaymentPage() {
                           <div style={{ textAlign: 'right' }}>
                             <div style={{
                               fontSize: 14, fontWeight: 700,
-                              color: pp.isPaid ? '#2e7d32' : '#c62828',
+                              color: pp.totalAmount === 0 ? '#8a8aaa' : (pp.isPaid ? '#2e7d32' : '#c62828'),
                             }}>
-                              {formatVND(pp.totalAmount)}
+                              {pp.totalAmount === 0 ? '0đ (Miễn phí)' : formatVND(pp.totalAmount)}
                             </div>
                             <div style={{ fontSize: 10, color: '#8a8aaa' }}>
-                              Sân {formatVND(pp.fieldAmount)}
-                              {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
-                              {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
-                              {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
+                              {pp.totalAmount === 0 ? (
+                                'Không chia tiền'
+                              ) : (
+                                <>
+                                  Sân {formatVND(pp.fieldAmount)}
+                                  {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
+                                  {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
+                                  {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>

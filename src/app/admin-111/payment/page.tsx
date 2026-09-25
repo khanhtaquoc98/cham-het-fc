@@ -44,19 +44,18 @@ export default function PaymentPage() {
   // Editable fields
   const [fieldCost, setFieldCost] = useState('');
   const [drinkCost, setDrinkCost] = useState('');
-  const [losingTeams, setLosingTeams] = useState<LosingTeam[]>([]);
-  const [scores, setScores] = useState<Record<string, number>>({});
-  const [showDrinkModal, setShowDrinkModal] = useState(false);
-  const [excludedDrinkPlayers, setExcludedDrinkPlayers] = useState<string[]>([]);
-  const [showOneTeamModal, setShowOneTeamModal] = useState(false);
-  const [showFinalCheckoutModal, setShowFinalCheckoutModal] = useState(false);
-  const [excludedOneTeamPlayers, setExcludedOneTeamPlayers] = useState<string[]>([]);
-  const [showVehicleModal, setShowVehicleModal] = useState(false);
   const [vehicleCost, setVehicleCost] = useState('');
   const [vehiclePlayers, setVehiclePlayers] = useState<string[]>([]);
-  const [showOtherCostModal, setShowOtherCostModal] = useState(false);
   const [otherCosts, setOtherCosts] = useState<Record<string, string>>({});
-  const [pendingLosingTeams, setPendingLosingTeams] = useState<LosingTeam[]>([]);
+  const [losingTeams, setLosingTeams] = useState<LosingTeam[]>([]);
+  const [scores, setScores] = useState<Record<string, number>>({});
+
+  // Unified table split modal
+  const [showSplitModal, setShowSplitModal] = useState(false);
+  const [splitFieldPlayers, setSplitFieldPlayers] = useState<string[]>([]);
+  const [splitDrinkPlayers, setSplitDrinkPlayers] = useState<string[]>([]);
+  const [splitVehiclePlayers, setSplitVehiclePlayers] = useState<string[]>([]);
+  const [showFinalCheckoutModal, setShowFinalCheckoutModal] = useState(false);
 
   // Format number with dots (e.g. 500000 -> "500.000")
   const formatNumberInput = (value: string): string => {
@@ -210,111 +209,169 @@ export default function PaymentPage() {
   };
 
   const handleSaveClick = () => {
-    if (matchInfo?.teams.length === 1) {
-      const existingExcluded: string[] = [];
-      losingTeams.forEach(lt => {
-        if (lt.excludedPlayers) existingExcluded.push(...lt.excludedPlayers);
-      });
-      setExcludedOneTeamPlayers(existingExcluded);
-      setShowOneTeamModal(true);
+    const allPlayers = matchInfo?.teams?.flatMap(t => t.players) || [];
+    if (allPlayers.length === 0) {
+      toast.error('Chưa có thông tin danh sách cầu thủ!');
+      return;
+    }
+
+    // 1. Tiền sân: default all players, or previously paying field players
+    if (summary?.playerPayments && summary.playerPayments.length > 0) {
+      const payingField = summary.playerPayments.filter(p => p.fieldAmount > 0).map(p => p.playerName);
+      setSplitFieldPlayers(payingField.length > 0 ? payingField : allPlayers.map(p => p.name));
     } else {
-      const dCost = parseInt(parseFormattedNumber(drinkCost)) || 0;
-      if (dCost > 0 && losingTeams.length > 0) {
-        const existingExcluded: string[] = [];
-        losingTeams.forEach(lt => {
-          if (lt.excludedPlayers) existingExcluded.push(...lt.excludedPlayers);
-        });
-        setExcludedDrinkPlayers(existingExcluded);
-        setShowDrinkModal(true);
-      } else {
-        setPendingLosingTeams(losingTeams);
-        setShowVehicleModal(true);
-      }
+      setSplitFieldPlayers(allPlayers.map(p => p.name));
+    }
+
+    // 2. Tiền nước:
+    // If previously saved with paying drink players, preserve them
+    if (summary?.playerPayments && summary.playerPayments.some(p => p.drinkAmount > 0)) {
+      setSplitDrinkPlayers(summary.playerPayments.filter(p => p.drinkAmount > 0).map(p => p.playerName));
+    } else if (matchInfo?.teams && matchInfo.teams.length > 1 && losingTeams.length > 0) {
+      // Pre-tick losing teams
+      const losingNames = new Set(losingTeams.map(lt => lt.teamName.toUpperCase()));
+      const losingPlayers = matchInfo.teams
+        .filter(t => losingNames.has(t.name.toUpperCase()))
+        .flatMap(t => t.players.map(p => p.name));
+      setSplitDrinkPlayers(losingPlayers.length > 0 ? losingPlayers : allPlayers.map(p => p.name));
+    } else {
+      setSplitDrinkPlayers(allPlayers.map(p => p.name));
+    }
+
+    // 3. Tiền xe:
+    if (vehiclePlayers.length > 0) {
+      setSplitVehiclePlayers(vehiclePlayers);
+    } else if (summary?.playerPayments && summary.playerPayments.some(p => p.vehicleAmount > 0)) {
+      setSplitVehiclePlayers(summary.playerPayments.filter(p => p.vehicleAmount > 0).map(p => p.playerName));
+    } else {
+      setSplitVehiclePlayers([]);
+    }
+
+    setShowSplitModal(true);
+  };
+
+  const togglePlayerField = (playerName: string) => {
+    setSplitFieldPlayers(prev =>
+      prev.includes(playerName) ? prev.filter(n => n !== playerName) : [...prev, playerName]
+    );
+  };
+
+  const togglePlayerDrink = (playerName: string) => {
+    setSplitDrinkPlayers(prev =>
+      prev.includes(playerName) ? prev.filter(n => n !== playerName) : [...prev, playerName]
+    );
+  };
+
+  const togglePlayerVehicle = (playerName: string) => {
+    setSplitVehiclePlayers(prev =>
+      prev.includes(playerName) ? prev.filter(n => n !== playerName) : [...prev, playerName]
+    );
+  };
+
+  const toggleAllField = () => {
+    const allNames = matchInfo?.teams?.flatMap(t => t.players.map(p => p.name)) || [];
+    if (splitFieldPlayers.length === allNames.length) {
+      setSplitFieldPlayers([]);
+    } else {
+      setSplitFieldPlayers(allNames);
     }
   };
 
-  const handleConfirmOneTeamModal = () => {
-    const finalLosingTeams = losingTeams.map(lt => {
-      const team = matchInfo?.teams.find(t => t.name === lt.teamName);
-      if (!team) return lt;
-      const teamExcluded = excludedOneTeamPlayers.filter(pName => team.players.some(p => p.name === pName));
-      return { ...lt, excludedPlayers: teamExcluded };
-    });
-    setShowOneTeamModal(false);
-    setPendingLosingTeams(finalLosingTeams);
-    setShowVehicleModal(true);
-  };
-
-  const handleConfirmDrinkModal = () => {
-    const finalLosingTeams = losingTeams.map(lt => {
-      const team = matchInfo?.teams.find(t => t.name === lt.teamName);
-      if (!team) return lt;
-      const teamExcluded = excludedDrinkPlayers.filter(pName => team.players.some(p => p.name === pName));
-      return { ...lt, excludedPlayers: teamExcluded };
-    });
-    setShowDrinkModal(false);
-    setPendingLosingTeams(finalLosingTeams);
-    setShowVehicleModal(true);
-  };
-
-  const handleConfirmVehicleModal = () => {
-    setShowVehicleModal(false);
-    setShowOtherCostModal(true);
-  };
-
-  const handleSkipVehicleModal = () => {
-    setShowVehicleModal(false);
-    setVehicleCost('');
-    setVehiclePlayers([]);
-    setShowOtherCostModal(true);
-  };
-
-  const handleConfirmOtherCostModal = () => {
-    setShowOtherCostModal(false);
-    const clean: Record<string, number> = {};
-    for (const [pName, valStr] of Object.entries(otherCosts)) {
-      const amt = parseInt(parseFormattedNumber(valStr)) || 0;
-      if (amt > 0) clean[pName] = amt;
+  const toggleAllDrink = () => {
+    const allNames = matchInfo?.teams?.flatMap(t => t.players.map(p => p.name)) || [];
+    if (splitDrinkPlayers.length === allNames.length) {
+      setSplitDrinkPlayers([]);
+    } else {
+      setSplitDrinkPlayers(allNames);
     }
-    executeSave(pendingLosingTeams, clean);
   };
 
-  const handleSkipOtherCostModal = () => {
-    setShowOtherCostModal(false);
-    setOtherCosts({});
-    executeSave(pendingLosingTeams, {});
+  const toggleAllVehicle = () => {
+    const allNames = matchInfo?.teams?.flatMap(t => t.players.map(p => p.name)) || [];
+    if (splitVehiclePlayers.length === allNames.length) {
+      setSplitVehiclePlayers([]);
+    } else {
+      setSplitVehiclePlayers(allNames);
+    }
   };
 
-  const executeSave = async (finalLosingTeams: LosingTeam[], customOtherCosts?: Record<string, number>) => {
+  const executeSaveFromModal = async () => {
     setSaving(true);
     try {
-      const activeOtherCosts: Record<string, number> = customOtherCosts !== undefined ? customOtherCosts : (() => {
-        const clean: Record<string, number> = {};
-        for (const [pName, valStr] of Object.entries(otherCosts)) {
-          const amt = parseInt(parseFormattedNumber(valStr)) || 0;
-          if (amt > 0) clean[pName] = amt;
-        }
-        return clean;
-      })();
+      const rawFieldCost = parseInt(parseFormattedNumber(fieldCost)) || 0;
+      const rawDrinkCost = parseInt(parseFormattedNumber(drinkCost)) || 0;
+      const rawVehicleCost = parseInt(parseFormattedNumber(vehicleCost)) || 0;
+
+      const numField = splitFieldPlayers.length;
+      const numDrink = splitDrinkPlayers.length;
+      const numVehicle = splitVehiclePlayers.length;
+
+      const fieldPerPerson = numField > 0 ? Math.ceil(rawFieldCost / numField) : 0;
+      const drinkPerPerson = numDrink > 0 ? Math.ceil(rawDrinkCost / numDrink) : 0;
+      const vehiclePerPerson = numVehicle > 0 ? Math.ceil(rawVehicleCost / numVehicle) : 0;
+
+      const allPlayers = matchInfo?.teams?.flatMap(t => t.players) || [];
+
+      const cleanOtherCosts: Record<string, number> = {};
+      for (const [pName, valStr] of Object.entries(otherCosts)) {
+        const amt = parseInt(parseFormattedNumber(valStr)) || 0;
+        if (amt > 0) cleanOtherCosts[pName] = amt;
+      }
+
+      const customPlayers = allPlayers.map(p => {
+        const hasField = splitFieldPlayers.includes(p.name);
+        const hasDrink = splitDrinkPlayers.includes(p.name);
+        const hasVehicle = splitVehiclePlayers.includes(p.name);
+        const pOther = cleanOtherCosts[p.name] || 0;
+
+        const pField = hasField ? fieldPerPerson : 0;
+        const pDrink = hasDrink ? drinkPerPerson : 0;
+        const pVehicle = hasVehicle ? vehiclePerPerson : 0;
+        const pTotal = pField + pDrink + pVehicle + pOther;
+
+        return {
+          playerName: p.name,
+          fieldAmount: pField,
+          drinkAmount: pDrink,
+          vehicleAmount: pVehicle,
+          otherAmount: pOther,
+          totalAmount: pTotal,
+        };
+      });
+
+      // Update losingTeams excluded players (those not sharing drink)
+      const updatedLosingTeams = losingTeams.map(lt => {
+        const team = matchInfo?.teams.find(t => t.name === lt.teamName);
+        if (!team) return lt;
+        const excluded = team.players
+          .map(p => p.name)
+          .filter(name => !splitDrinkPlayers.includes(name));
+        return { ...lt, excludedPlayers: excluded };
+      });
 
       const res = await fetch('/api/payment', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fieldCost: parseInt(parseFormattedNumber(fieldCost)) || 0,
-          drinkCost: parseInt(parseFormattedNumber(drinkCost)) || 0,
-          vehicleCost: parseInt(parseFormattedNumber(vehicleCost)) || 0,
-          vehiclePlayers: vehiclePlayers,
-          otherCosts: activeOtherCosts,
-          losingTeams: finalLosingTeams,
+          fieldCost: rawFieldCost,
+          drinkCost: rawDrinkCost,
+          vehicleCost: rawVehicleCost,
+          vehiclePlayers: splitVehiclePlayers,
+          otherCosts: cleanOtherCosts,
+          losingTeams: updatedLosingTeams,
+          customPlayers,
         }),
       });
+
+      if (!res.ok) throw new Error('Lỗi khi lưu dữ liệu');
       const data = await res.json();
       setSummary(data);
-      toast.success('Đã lưu & tính toán!');
-    } catch (err) {
+      setVehiclePlayers(splitVehiclePlayers);
+      setShowSplitModal(false);
+      toast.success('Đã lưu & tính toán thành công!');
+    } catch (err: unknown) {
       console.error(err);
-      toast.error('Lỗi khi lưu');
+      toast.error(err instanceof Error ? err.message : 'Lỗi khi lưu');
     } finally {
       setSaving(false);
     }
@@ -337,6 +394,9 @@ export default function PaymentPage() {
       setDrinkCost('');
       setVehicleCost('');
       setVehiclePlayers([]);
+      setSplitFieldPlayers([]);
+      setSplitDrinkPlayers([]);
+      setSplitVehiclePlayers([]);
       setOtherCosts({});
       setScores({});
       setLosingTeams([]);
@@ -415,6 +475,7 @@ export default function PaymentPage() {
   // Helper: normalize value → human label
   const labelForMethod = (m: string) => {
     const clean = (m || '').replace(/[\[\]]/g, '').trim().toLowerCase();
+    if (clean === 'free' || clean === 'miễn phí') return 'Miễn phí';
     if (clean === 'app' || clean.includes('app')) return 'App ⚽';
     if (
       clean.includes('payos') ||
@@ -465,7 +526,7 @@ export default function PaymentPage() {
       const title = `CHỐT THANH TOÁN TRẬN  ${dateStr}${timeStr ? ` - ${timeStr}` : ''}${venueStr ? ` - ${venueStr}` : ''}`;
 
       const allPlayers = summary.playerPayments || [];
-      const unpaidPlayers = allPlayers.filter(p => !p.isPaid);
+      const unpaidPlayers = allPlayers.filter(p => !p.isPaid && p.totalAmount > 0);
 
       const isQR = (m: string) => {
         const clean = (m || '').replace(/[\[\]]/g, '').trim().toLowerCase();
@@ -573,7 +634,7 @@ export default function PaymentPage() {
           </div>
         )}
 
-        <div className="admin-form-grid-2" style={{ marginBottom: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', marginBottom: '16px' }}>
           <div>
             <label style={labelStyle}>Tiền sân (VND)</label>
             <input
@@ -594,6 +655,17 @@ export default function PaymentPage() {
               placeholder="VD: 160.000"
               value={drinkCost}
               onChange={e => setDrinkCost(formatNumberInput(e.target.value))}
+            />
+          </div>
+          <div>
+            <label style={labelStyle}>Tiền xe (VND) - optional</label>
+            <input
+              style={inputStyle}
+              type="text"
+              inputMode="numeric"
+              placeholder="VD: 100.000"
+              value={vehicleCost}
+              onChange={e => setVehicleCost(formatNumberInput(e.target.value))}
             />
           </div>
         </div>
@@ -859,71 +931,196 @@ export default function PaymentPage() {
                   ? '#c62828' 
                   : '#2e7d32';
 
+            const teamTotalField = teamPlayers.reduce((s, p) => s + p.fieldAmount, 0);
+            const teamTotalDrink = teamPlayers.reduce((s, p) => s + p.drinkAmount, 0);
+            const teamTotalVehicle = teamPlayers.reduce((s, p) => s + p.vehicleAmount, 0);
+            const teamTotalOther = teamPlayers.reduce((s, p) => s + (p.otherAmount || 0), 0);
+            const teamTotalAmount = teamPlayers.reduce((s, p) => s + p.totalAmount, 0);
+            const teamPaidCount = teamPlayers.filter(p => p.isPaid).length;
+
             return (
-              <div key={team.name} style={{ marginBottom: 16 }}>
+              <div key={team.name} style={{ marginBottom: 20 }}>
                 <div style={{
                   fontSize: 13, fontWeight: 700, color: displayColor,
-                  marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6,
+                  marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                 }}>
-                  {team.name === 'HOME' ? '⚪ ' : team.name === 'AWAY' ? '⚫ ' : '🟠 '}
-                  {team.name} ({teamPlayers.length} người)
-                  <span style={{ fontSize: 11, fontWeight: 600, color: teams.length === 1 ? '#8a8aaa' : '#e65100' }}>
-                    {displayLabel}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {team.name === 'HOME' ? '⚪ ' : team.name === 'AWAY' ? '⚫ ' : '🟠 '}
+                    {team.name} ({teamPlayers.length} người)
+                    <span style={{ fontSize: 11, fontWeight: 600, color: teams.length === 1 ? '#8a8aaa' : '#e65100' }}>
+                      {displayLabel}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 11, color: '#8a8aaa', fontWeight: 600 }}>
+                    {teamPaidCount}/{teamPlayers.length} đã thanh toán
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {teamPlayers.map(pp => (
-                    <div
-                      key={pp.id}
-                      style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        padding: '10px 14px', borderRadius: 10,
-                        background: pp.isPaid ? 'rgba(46,125,50,0.06)' : 'rgba(198,40,40,0.04)',
-                        border: `1px solid ${pp.isPaid ? 'rgba(46,125,50,0.15)' : 'rgba(198,40,40,0.1)'}`,
-                        cursor: 'pointer', transition: 'all 0.15s',
-                      }}
-                      onClick={() => openPayModal(pp)}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
-                        <div style={{
-                          width: 20, height: 20, borderRadius: 4,
-                          border: `2px solid ${pp.isPaid ? '#2e7d32' : '#ccc'}`,
-                          background: pp.isPaid ? '#2e7d32' : 'white',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontSize: 12, color: 'white', fontWeight: 700,
-                          transition: 'all 0.15s',
-                        }}>
-                          {pp.isPaid && '✓'}
-                        </div>
-                        <span style={{
-                          fontSize: 14, fontWeight: 600,
-                          color: pp.isPaid ? '#2e7d32' : '#1a1a2e',
-                          textDecoration: pp.isPaid ? 'line-through' : 'none',
-                        }}>
-                          {pp.playerName}
-                        </span>
-                      </div>
-
-                      {pp.isPaid && (
-                        <div style={{ marginRight: 10, fontSize: 11, color: '#2e7d32', fontWeight: 700 }}>
-                          [{labelForMethod(pp.paymentMethod)}]
-                        </div>
-                      )}
-
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: pp.isPaid ? '#2e7d32' : '#c62828' }}>
-                          {formatVND(pp.totalAmount)}
-                        </div>
-                        <div style={{ fontSize: 10, color: '#8a8aaa' }}>
-                          Sân {formatVND(pp.fieldAmount)}
-                          {pp.drinkAmount > 0 && ` + Nước ${formatVND(pp.drinkAmount)}`}
-                          {pp.vehicleAmount > 0 && ` + Xe ${formatVND(pp.vehicleAmount)}`}
-                          {pp.otherAmount > 0 && ` + Khác ${formatVND(pp.otherAmount)}`}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                <div style={{
+                  overflowX: 'auto',
+                  borderRadius: 12,
+                  border: '1px solid #eee',
+                  boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
+                  background: 'white',
+                }}>
+                  <table style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    fontSize: 13,
+                    textAlign: 'left',
+                    minWidth: 680,
+                  }}>
+                    <thead>
+                      <tr style={{
+                        background: '#f8f9fa',
+                        borderBottom: '1px solid #eee',
+                        color: '#6c757d',
+                        fontSize: 11,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.5px',
+                      }}>
+                        <th style={{ padding: '10px 12px', textAlign: 'center', width: 45 }}>STT</th>
+                        <th style={{ padding: '10px 12px' }}>Cầu thủ</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'right' }}>Tiền sân</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'right' }}>Tiền nước</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'right' }}>Tiền xe</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'right' }}>Chi phí khác</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'center' }}>Trạng thái</th>
+                        <th style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 800 }}>Tổng tiền</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {teamPlayers.map((pp, idx) => (
+                        <tr
+                          key={pp.id}
+                          onClick={() => openPayModal(pp)}
+                          style={{
+                            borderBottom: '1px solid #f2f2f2',
+                            cursor: 'pointer',
+                            transition: 'background 0.15s',
+                            background: pp.isPaid ? 'rgba(46,125,50,0.03)' : 'transparent',
+                          }}
+                          onMouseEnter={e => (e.currentTarget.style.background = pp.isPaid ? 'rgba(46,125,50,0.08)' : '#fafafa')}
+                          onMouseLeave={e => (e.currentTarget.style.background = pp.isPaid ? 'rgba(46,125,50,0.03)' : 'transparent')}
+                        >
+                          <td style={{ padding: '10px 12px', textAlign: 'center', color: '#8a8aaa', fontSize: 12 }}>
+                            {idx + 1}
+                          </td>
+                          <td style={{ padding: '10px 12px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <div style={{
+                                width: 18, height: 18, borderRadius: 4,
+                                border: `2px solid ${pp.isPaid ? '#2e7d32' : '#ccc'}`,
+                                background: pp.isPaid ? '#2e7d32' : 'white',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontSize: 11, color: 'white', fontWeight: 700,
+                                flexShrink: 0,
+                              }}>
+                                {pp.isPaid && '✓'}
+                              </div>
+                              <span style={{
+                                fontWeight: 600,
+                                color: pp.totalAmount === 0 ? '#8a8aaa' : (pp.isPaid ? '#2e7d32' : '#1a1a2e'),
+                                textDecoration: (pp.isPaid && pp.totalAmount > 0) ? 'line-through' : 'none',
+                              }}>
+                                {pp.playerName}
+                              </span>
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right', color: pp.fieldAmount > 0 ? '#1a1a2e' : '#aaa' }}>
+                            {pp.fieldAmount > 0 ? formatVND(pp.fieldAmount) : '—'}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right', color: pp.drinkAmount > 0 ? '#e65100' : '#aaa', fontWeight: pp.drinkAmount > 0 ? 600 : 400 }}>
+                            {pp.drinkAmount > 0 ? formatVND(pp.drinkAmount) : '—'}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right', color: pp.vehicleAmount > 0 ? '#1976d2' : '#aaa', fontWeight: pp.vehicleAmount > 0 ? 600 : 400 }}>
+                            {pp.vehicleAmount > 0 ? formatVND(pp.vehicleAmount) : '—'}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'right', color: pp.otherAmount > 0 ? '#bf360c' : '#aaa', fontWeight: pp.otherAmount > 0 ? 600 : 400 }}>
+                            {pp.otherAmount > 0 ? formatVND(pp.otherAmount) : '—'}
+                          </td>
+                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                            {pp.totalAmount === 0 ? (
+                              <span style={{
+                                display: 'inline-block',
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: '#f0f0f0',
+                                color: '#777',
+                              }}>
+                                Miễn phí
+                              </span>
+                            ) : pp.isPaid ? (
+                              <span style={{
+                                display: 'inline-block',
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: 'rgba(46,125,50,0.1)',
+                                color: '#2e7d32',
+                              }}>
+                                {labelForMethod(pp.paymentMethod)}
+                              </span>
+                            ) : (
+                              <span style={{
+                                display: 'inline-block',
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: 'rgba(198,40,40,0.1)',
+                                color: '#c62828',
+                              }}>
+                                Chưa TT
+                              </span>
+                            )}
+                          </td>
+                          <td style={{
+                            padding: '10px 14px',
+                            textAlign: 'right',
+                            fontSize: 14,
+                            fontWeight: 800,
+                            color: pp.totalAmount === 0 ? '#8a8aaa' : (pp.isPaid ? '#2e7d32' : '#c62828'),
+                          }}>
+                            {pp.totalAmount === 0 ? '0đ' : formatVND(pp.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr style={{
+                        background: '#fafafa',
+                        borderTop: '2px solid #eee',
+                        fontWeight: 700,
+                        fontSize: 12,
+                      }}>
+                        <td colSpan={2} style={{ padding: '10px 12px', color: '#4a4a6a' }}>
+                          Tổng ({teamPlayers.length} người)
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', color: '#1a1a2e' }}>
+                          {formatVND(teamTotalField)}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', color: '#e65100' }}>
+                          {teamTotalDrink > 0 ? formatVND(teamTotalDrink) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', color: '#1976d2' }}>
+                          {teamTotalVehicle > 0 ? formatVND(teamTotalVehicle) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', color: '#bf360c' }}>
+                          {teamTotalOther > 0 ? formatVND(teamTotalOther) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center', color: '#2e7d32' }}>
+                          {teamPaidCount}/{teamPlayers.length} đã TT
+                        </td>
+                        <td style={{ padding: '10px 14px', textAlign: 'right', fontSize: 15, fontWeight: 900, color: '#c62828' }}>
+                          {formatVND(teamTotalAmount)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
                 </div>
               </div>
             );
@@ -1086,335 +1283,440 @@ export default function PaymentPage() {
           </div>
         </div>
       )}
-      {/* Drink Exclusion Modal */}
-      {showDrinkModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
-          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '400px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 40px rgba(0,0,0,0.2)', maxHeight: '90vh' }}>
-            <div style={{ padding: '20px', borderBottom: '1px solid #eee' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1a1a2e' }}>🍺 Xác nhận tiền nước</h3>
-              <p style={{ margin: '8px 0 0', fontSize: 13, color: '#666' }}>Bỏ chọn những cầu thủ <b>không uống nước</b> (Họ sẽ không phải chia tiền nước).</p>
-            </div>
-            
-            <div style={{ padding: '0 20px', overflowY: 'auto' }}>
-              {losingTeams.map(lt => {
-                const team = matchInfo?.teams.find(t => t.name === lt.teamName);
-                if (!team) return null;
-                return (
-                  <div key={lt.teamName} style={{ marginTop: 16 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#c62828', marginBottom: 8 }}>
-                      {lt.teamName} (Chịu {lt.drinkPercent}%)
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {team.players.map(p => {
-                        const isDrinking = !excludedDrinkPlayers.includes(p.name);
-                        return (
-                          <label key={p.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: isDrinking ? 'rgba(46,125,50,0.06)' : '#f5f5f5', borderRadius: 8, cursor: 'pointer', border: `1px solid ${isDrinking ? 'rgba(46,125,50,0.2)' : '#eee'}` }}>
-                            <input
-                              type="checkbox"
-                              checked={isDrinking}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setExcludedDrinkPlayers(prev => prev.filter(name => name !== p.name));
-                                } else {
-                                  setExcludedDrinkPlayers(prev => [...prev, p.name]);
-                                }
-                              }}
-                              style={{ width: 18, height: 18, cursor: 'pointer', accentColor: '#2e7d32' }}
-                            />
-                            <span style={{ fontSize: 14, fontWeight: isDrinking ? 600 : 400, color: isDrinking ? '#2e7d32' : '#888', textDecoration: isDrinking ? 'none' : 'line-through' }}>
-                              {p.name}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+      {/* UNIFIED SPLIT MONEY TABLE MODAL */}
+      {showSplitModal && (() => {
+        const rawFieldCost = parseInt(parseFormattedNumber(fieldCost)) || 0;
+        const rawDrinkCost = parseInt(parseFormattedNumber(drinkCost)) || 0;
+        const rawVehicleCost = parseInt(parseFormattedNumber(vehicleCost)) || 0;
 
-            <div style={{ padding: '20px', borderTop: '1px solid #eee', display: 'flex', gap: '12px', marginTop: 16 }}>
-              <button 
-                onClick={() => setShowDrinkModal(false)}
-                style={{ flex: 1, padding: '12px', background: '#f5f5f5', border: '1px solid #ddd', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', color: '#4a4a6a' }}
-              >
-                Hủy
-              </button>
-              <button 
-                onClick={handleConfirmDrinkModal}
-                style={{ flex: 2, padding: '12px', background: 'linear-gradient(135deg, #1976d2, #2196f3)', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', color: 'white' }}
-              >
-                Đồng ý & Lưu
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      
-      {/* 1-Team Split Money Modal */}
-      {showOneTeamModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
-          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '400px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 40px rgba(0,0,0,0.2)', maxHeight: '90vh' }}>
-            <div style={{ padding: '20px', borderBottom: '1px solid #eee' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1a1a2e' }}>⚽ Chia tiền trận đấu</h3>
-              <p style={{ margin: '8px 0 0', fontSize: 13, color: '#666' }}>
-                Tiền sân sẽ chia đều cho <b>tất cả</b> thành viên. Bỏ chọn những cầu thủ <b>không uống nước</b> (họ vẫn trả tiền sân, nhưng không phải chia tiền nước).
-              </p>
-            </div>
-            
-            <div style={{ padding: '0 20px', overflowY: 'auto' }}>
-              {losingTeams.map(lt => {
-                const team = matchInfo?.teams.find(t => t.name === lt.teamName);
-                if (!team) return null;
-                return (
-                  <div key={lt.teamName} style={{ marginTop: 16 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#c62828', marginBottom: 8 }}>
-                      DANH SÁCH THÀNH VIÊN ({team.players.length})
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {team.players.map(p => {
-                        const isSelected = !excludedOneTeamPlayers.includes(p.name);
-                        return (
-                          <label key={p.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: isSelected ? 'rgba(46,125,50,0.06)' : '#f5f5f5', borderRadius: 8, cursor: 'pointer', border: `1px solid ${isSelected ? 'rgba(46,125,50,0.2)' : '#eee'}` }}>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setExcludedOneTeamPlayers(prev => prev.filter(name => name !== p.name));
-                                } else {
-                                  setExcludedOneTeamPlayers(prev => [...prev, p.name]);
-                                }
-                              }}
-                              style={{ width: 18, height: 18, cursor: 'pointer', accentColor: '#2e7d32' }}
-                            />
-                            <span style={{ fontSize: 14, fontWeight: isSelected ? 600 : 400, color: isSelected ? '#1a1a2e' : '#888', textDecoration: isSelected ? 'none' : 'line-through' }}>
-                              {p.name}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+        const numField = splitFieldPlayers.length;
+        const numDrink = splitDrinkPlayers.length;
+        const numVehicle = splitVehiclePlayers.length;
 
-            <div style={{ padding: '20px', borderTop: '1px solid #eee', display: 'flex', gap: '12px', marginTop: 16 }}>
-              <button 
-                onClick={() => setShowOneTeamModal(false)}
-                style={{ flex: 1, padding: '12px', background: '#f5f5f5', border: '1px solid #ddd', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', color: '#4a4a6a' }}
-              >
-                Hủy
-              </button>
-              <button 
-                onClick={handleConfirmOneTeamModal}
-                style={{ flex: 2, padding: '12px', background: 'linear-gradient(135deg, #1976d2, #2196f3)', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', color: 'white' }}
-              >
-                Đồng ý & Tính toán
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        const fieldPerPerson = numField > 0 ? Math.ceil(rawFieldCost / numField) : 0;
+        const drinkPerPerson = numDrink > 0 ? Math.ceil(rawDrinkCost / numDrink) : 0;
+        const vehiclePerPerson = numVehicle > 0 ? Math.ceil(rawVehicleCost / numVehicle) : 0;
 
-      {/* Vehicle Cost Modal */}
-      {showVehicleModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
-          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 40px rgba(0,0,0,0.2)', maxHeight: '90vh' }}>
-            <div style={{ padding: '20px', borderBottom: '1px solid #eee' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1a1a2e' }}>🚗 Tiền xe</h3>
-              <p style={{ margin: '8px 0 0', fontSize: 13, color: '#666' }}>
-                Nhập số tiền xe và chọn những thành viên <b>đi xe</b>. Mỗi người được chọn sẽ cộng thêm số tiền này vào tổng thanh toán.
-              </p>
-            </div>
+        const allPlayers = matchInfo?.teams?.flatMap(t => t.players) || [];
+        const allNames = allPlayers.map(p => p.name);
 
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #f0f0f0' }}>
-              <label style={labelStyle}>Tiền xe mỗi người (VND)</label>
-              <input
-                style={{ ...inputStyle, fontSize: '16px', fontWeight: 700 }}
-                type="text"
-                inputMode="numeric"
-                placeholder="VD: 20.000"
-                value={vehicleCost}
-                onChange={e => setVehicleCost(formatNumberInput(e.target.value))}
-              />
-              {vehicleCost && vehiclePlayers.length > 0 && (
-                <div style={{ marginTop: 8, fontSize: 12, color: '#e65100', fontWeight: 600 }}>
-                  🚗 {vehiclePlayers.length} người × {vehicleCost}đ = {formatNumberInput((parseInt(parseFormattedNumber(vehicleCost)) * vehiclePlayers.length).toString())}đ
+        const allFieldChecked = allNames.length > 0 && splitFieldPlayers.length === allNames.length;
+        const allDrinkChecked = allNames.length > 0 && splitDrinkPlayers.length === allNames.length;
+        const allVehicleChecked = allNames.length > 0 && splitVehiclePlayers.length === allNames.length;
+
+        // Calculate totals for footer
+        let sumOther = 0;
+        for (const [pName, valStr] of Object.entries(otherCosts)) {
+          sumOther += parseInt(parseFormattedNumber(valStr)) || 0;
+        }
+        const grandTotal = (numField * fieldPerPerson) + (numDrink * drinkPerPerson) + (numVehicle * vehiclePerPerson) + sumOther;
+
+        return (
+          <div style={{
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            background: 'rgba(0, 0, 0, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            zIndex: 1000,
+            padding: '16px',
+          }}>
+            <div style={{
+              background: '#fff',
+              borderRadius: '20px',
+              width: '100%',
+              maxWidth: '860px',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.3)',
+              maxHeight: '92vh',
+              border: '1px solid rgba(0,0,0,0.08)',
+            }}>
+              {/* Modal Header */}
+              <div style={{
+                padding: '18px 24px',
+                borderBottom: '1px solid #eee',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: '#fafafa',
+              }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1a1a2e', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    ⚽ Chia tiền trận đấu
+                  </h3>
+                  <p style={{ margin: '4px 0 0', fontSize: 13, color: '#666' }}>
+                    Tick chọn cột để chia đều tiền. Cột <b>Tiền Khác</b> nhập số tiền phát sinh riêng từng người.
+                  </p>
                 </div>
-              )}
-            </div>
-            
-            <div style={{ padding: '0 20px', overflowY: 'auto', flex: 1 }}>
-              {(matchInfo?.teams || []).map(team => (
-                <div key={team.name} style={{ marginTop: 16 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#1976d2', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {team.name === 'HOME' ? '⚪' : team.name === 'AWAY' ? '⚫' : '🟠'} {team.name} ({team.players.length})
+                <button
+                  onClick={() => setShowSplitModal(false)}
+                  style={{
+                    background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#888',
+                    padding: '4px 8px', borderRadius: 6, lineHeight: 1,
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Quick Cost Inputs Bar */}
+              <div style={{
+                padding: '14px 24px',
+                background: '#fff',
+                borderBottom: '1px solid #eee',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 12,
+              }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#2e7d32', marginBottom: 4 }}>
+                    <span>🏟️ TIỀN SÂN</span>
+                    <span>{numField > 0 ? `${formatVND(fieldPerPerson)}/ng (${numField} ng)` : '0đ'}</span>
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {team.players.map(p => {
-                      const isSelected = vehiclePlayers.includes(p.name);
-                      return (
-                        <label key={p.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: isSelected ? 'rgba(25,118,210,0.06)' : '#f5f5f5', borderRadius: 8, cursor: 'pointer', border: `1px solid ${isSelected ? 'rgba(25,118,210,0.2)' : '#eee'}`, transition: 'all 0.15s' }}>
+                  <input
+                    style={{ ...inputStyle, padding: '8px 12px', fontSize: 14, fontWeight: 700, borderColor: '#2e7d32' }}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 580.000"
+                    value={fieldCost}
+                    onChange={e => setFieldCost(formatNumberInput(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#e65100', marginBottom: 4 }}>
+                    <span>🍺 TIỀN NƯỚC</span>
+                    <span>{numDrink > 0 ? `${formatVND(drinkPerPerson)}/ng (${numDrink} ng)` : '0đ'}</span>
+                  </div>
+                  <input
+                    style={{ ...inputStyle, padding: '8px 12px', fontSize: 14, fontWeight: 700, borderColor: '#e65100' }}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 160.000"
+                    value={drinkCost}
+                    onChange={e => setDrinkCost(formatNumberInput(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#1976d2', marginBottom: 4 }}>
+                    <span>🚗 TỔNG TIỀN XE</span>
+                    <span>{numVehicle > 0 ? `${formatVND(vehiclePerPerson)}/ng (${numVehicle} ng)` : '0đ'}</span>
+                  </div>
+                  <input
+                    style={{ ...inputStyle, padding: '8px 12px', fontSize: 14, fontWeight: 700, borderColor: '#1976d2' }}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 100.000"
+                    value={vehicleCost}
+                    onChange={e => setVehicleCost(formatNumberInput(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              {/* Table Container */}
+              <div style={{ flex: 1, overflowY: 'auto', overflowX: 'auto', padding: '0 20px' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '700px' }}>
+                  <thead>
+                    <tr style={{
+                      position: 'sticky', top: 0, zIndex: 3,
+                      background: '#f8f9fa',
+                      borderBottom: '2px solid #e2e8f0',
+                      boxShadow: '0 2px 4px rgba(0,0,0,0.02)',
+                    }}>
+                      {/* Cầu Thủ */}
+                      <th style={{ padding: '12px 14px', textAlign: 'left', fontSize: 12, fontWeight: 800, color: '#4a4a6a', minWidth: 150 }}>
+                        <div>Cầu Thủ</div>
+                        <div style={{ fontSize: 10, fontWeight: 500, color: '#888' }}>({allPlayers.length} người)</div>
+                      </th>
+
+                      {/* Tiền Sân */}
+                      <th style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, fontWeight: 800, color: '#2e7d32', minWidth: 115 }}>
+                        <div>Tiền Sân</div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#2e7d32', marginTop: 2 }}>
                           <input
                             type="checkbox"
-                            checked={isSelected}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setVehiclePlayers(prev => [...prev, p.name]);
-                              } else {
-                                setVehiclePlayers(prev => prev.filter(name => name !== p.name));
-                              }
-                            }}
-                            style={{ width: 18, height: 18, cursor: 'pointer', accentColor: '#1976d2' }}
+                            checked={allFieldChecked}
+                            onChange={toggleAllField}
+                            style={{ cursor: 'pointer', accentColor: '#2e7d32' }}
                           />
-                          <span style={{ fontSize: 14, fontWeight: isSelected ? 600 : 400, color: isSelected ? '#1565c0' : '#888' }}>
-                            {p.name}
-                          </span>
-                          {isSelected && vehicleCost && (
-                            <span style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: '#e65100' }}>
-                              +{vehicleCost}đ
-                            </span>
-                          )}
+                          <span>{allFieldChecked ? 'Tất cả' : `${numField} ng`}</span>
                         </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
+                      </th>
 
-            <div style={{ padding: '20px', borderTop: '1px solid #eee', display: 'flex', gap: '12px', marginTop: 16 }}>
-              <button 
-                onClick={handleSkipVehicleModal}
-                style={{ flex: 1, padding: '12px', background: '#f5f5f5', border: '1px solid #ddd', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', color: '#4a4a6a' }}
-              >
-                Bỏ qua
-              </button>
-              <button 
-                onClick={handleConfirmVehicleModal}
-                disabled={!vehicleCost || vehiclePlayers.length === 0}
-                style={{ flex: 2, padding: '12px', background: (!vehicleCost || vehiclePlayers.length === 0) ? '#ccc' : 'linear-gradient(135deg, #1976d2, #2196f3)', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: (!vehicleCost || vehiclePlayers.length === 0) ? 'not-allowed' : 'pointer', color: 'white', transition: 'all 0.2s' }}
-              >
-                Tiếp tục ➔
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                      {/* Tiền Nước */}
+                      <th style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, fontWeight: 800, color: '#e65100', minWidth: 115 }}>
+                        <div>Tiền Nước</div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#e65100', marginTop: 2 }}>
+                          <input
+                            type="checkbox"
+                            checked={allDrinkChecked}
+                            onChange={toggleAllDrink}
+                            style={{ cursor: 'pointer', accentColor: '#e65100' }}
+                          />
+                          <span>{allDrinkChecked ? 'Tất cả' : `${numDrink} ng`}</span>
+                        </label>
+                      </th>
 
-      {/* Other Cost Modal */}
-      {showOtherCostModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
-          <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 10px 40px rgba(0,0,0,0.2)', maxHeight: '90vh' }}>
-            <div style={{ padding: '20px', borderBottom: '1px solid #eee' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#1a1a2e' }}>💸 Chi phí khác</h3>
-              <p style={{ margin: '8px 0 0', fontSize: 13, color: '#666' }}>
-                Mặc định bỏ chọn. Nếu có thành viên phát sinh chi phí riêng (tiền mua tất, đồ ăn, v.v.), tick chọn và nhập số tiền kế bên để cộng vào số tiền người đó phải trả.
-              </p>
-            </div>
-            
-            <div style={{ padding: '0 20px', overflowY: 'auto', flex: 1 }}>
-              {(matchInfo?.teams || []).map(team => (
-                <div key={team.name} style={{ marginTop: 16 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#e65100', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {team.name === 'HOME' ? '⚪' : team.name === 'AWAY' ? '⚫' : '🟠'} {team.name} ({team.players.length})
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {team.players.map(p => {
-                      const isSelected = otherCosts[p.name] !== undefined;
-                      return (
-                        <div
-                          key={p.name}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            padding: '8px 12px',
-                            background: isSelected ? 'rgba(230,81,0,0.06)' : '#f5f5f5',
-                            borderRadius: 8,
-                            border: `1px solid ${isSelected ? 'rgba(230,81,0,0.25)' : '#eee'}`,
-                            transition: 'all 0.15s',
-                          }}
-                        >
-                          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', flex: 1, margin: 0 }}>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setOtherCosts(prev => ({ ...prev, [p.name]: '' }));
-                                } else {
-                                  setOtherCosts(prev => {
-                                    const next = { ...prev };
-                                    delete next[p.name];
-                                    return next;
-                                  });
-                                }
-                              }}
-                              style={{ width: 18, height: 18, cursor: 'pointer', accentColor: '#e65100' }}
-                            />
-                            <span style={{ fontSize: 14, fontWeight: isSelected ? 700 : 400, color: isSelected ? '#bf360c' : '#555' }}>
-                              {p.name}
-                            </span>
-                          </label>
+                      {/* Tiền Xe */}
+                      <th style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, fontWeight: 800, color: '#1976d2', minWidth: 115 }}>
+                        <div>Tiền Xe</div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 11, fontWeight: 600, color: '#1976d2', marginTop: 2 }}>
+                          <input
+                            type="checkbox"
+                            checked={allVehicleChecked}
+                            onChange={toggleAllVehicle}
+                            style={{ cursor: 'pointer', accentColor: '#1976d2' }}
+                          />
+                          <span>{allVehicleChecked ? 'Tất cả' : `${numVehicle} ng`}</span>
+                        </label>
+                      </th>
 
-                          {isSelected && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                placeholder="VD: 30.000"
-                                value={otherCosts[p.name] || ''}
-                                autoFocus
-                                onChange={(e) => {
-                                  const val = formatNumberInput(e.target.value);
-                                  setOtherCosts(prev => ({ ...prev, [p.name]: val }));
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                                style={{
-                                  width: 110,
-                                  padding: '6px 10px',
-                                  borderRadius: 6,
-                                  border: '1.5px solid #e65100',
-                                  fontSize: 13,
+                      {/* Tiền Khác */}
+                      <th style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, fontWeight: 800, color: '#7b1fa2', minWidth: 125 }}>
+                        <div>Tiền Khác</div>
+                        <div style={{ fontSize: 10, fontWeight: 500, color: '#888' }}>Nhập số tiền</div>
+                      </th>
+
+                      {/* Tổng */}
+                      <th style={{ padding: '12px 14px', textAlign: 'right', fontSize: 12, fontWeight: 800, color: '#c62828', minWidth: 115 }}>
+                        <div>Tổng</div>
+                        <div style={{ fontSize: 10, fontWeight: 500, color: '#888' }}>Phải trả</div>
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {(matchInfo?.teams || []).map((team) => (
+                      team.players.map((p) => {
+                        const hasField = splitFieldPlayers.includes(p.name);
+                        const hasDrink = splitDrinkPlayers.includes(p.name);
+                        const hasVehicle = splitVehiclePlayers.includes(p.name);
+                        const pOther = parseInt(parseFormattedNumber(otherCosts[p.name] || '')) || 0;
+
+                        const pField = hasField ? fieldPerPerson : 0;
+                        const pDrink = hasDrink ? drinkPerPerson : 0;
+                        const pVehicle = hasVehicle ? vehiclePerPerson : 0;
+                        const rowTotal = pField + pDrink + pVehicle + pOther;
+
+                        return (
+                          <tr
+                            key={p.name}
+                            style={{
+                              borderBottom: '1px solid #f0f0f0',
+                              background: rowTotal === 0 ? 'rgba(0,0,0,0.02)' : 'white',
+                              transition: 'background 0.15s',
+                            }}
+                          >
+                            {/* Cầu Thủ */}
+                            <td style={{ padding: '12px 14px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{
+                                  fontSize: 14,
                                   fontWeight: 700,
-                                  textAlign: 'right',
-                                  background: 'white',
-                                  color: '#bf360c',
-                                  outline: 'none',
-                                }}
-                              />
-                              <span style={{ fontSize: 12, fontWeight: 700, color: '#e65100' }}>đ</span>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
+                                  color: rowTotal === 0 ? '#888' : '#1a1a2e',
+                                  textDecoration: rowTotal === 0 ? 'line-through' : 'none',
+                                }}>
+                                  {p.name}
+                                </span>
+                                {matchInfo && matchInfo.teams.length > 1 && (
+                                  <span style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    padding: '2px 6px',
+                                    borderRadius: 4,
+                                    background: team.name === 'HOME' ? '#e3f2fd' : team.name === 'AWAY' ? '#fff3e0' : '#f5f5f5',
+                                    color: team.name === 'HOME' ? '#1565c0' : team.name === 'AWAY' ? '#e65100' : '#666',
+                                  }}>
+                                    {team.name}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
 
-            <div style={{ padding: '20px', borderTop: '1px solid #eee', display: 'flex', gap: '12px', marginTop: 16 }}>
-              <button 
-                onClick={handleSkipOtherCostModal}
-                style={{ flex: 1, padding: '12px', background: '#f5f5f5', border: '1px solid #ddd', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', color: '#4a4a6a' }}
-              >
-                Bỏ qua
-              </button>
-              <button 
-                onClick={handleConfirmOtherCostModal}
-                style={{ flex: 2, padding: '12px', background: 'linear-gradient(135deg, #e65100, #ff9800)', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', color: 'white', transition: 'all 0.2s' }}
-              >
-                Đồng ý & Lưu
-              </button>
+                            {/* Tiền Sân */}
+                            <td style={{ padding: '10px', textAlign: 'center' }}>
+                              <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={hasField}
+                                  onChange={() => togglePlayerField(p.name)}
+                                  style={{ width: 19, height: 19, cursor: 'pointer', accentColor: '#2e7d32' }}
+                                />
+                                <span style={{ fontSize: 11, fontWeight: hasField ? 700 : 400, color: hasField ? '#2e7d32' : '#bbb' }}>
+                                  {hasField ? formatVND(fieldPerPerson) : '0đ'}
+                                </span>
+                              </label>
+                            </td>
+
+                            {/* Tiền Nước */}
+                            <td style={{ padding: '10px', textAlign: 'center' }}>
+                              <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={hasDrink}
+                                  onChange={() => togglePlayerDrink(p.name)}
+                                  style={{ width: 19, height: 19, cursor: 'pointer', accentColor: '#e65100' }}
+                                />
+                                <span style={{ fontSize: 11, fontWeight: hasDrink ? 700 : 400, color: hasDrink ? '#e65100' : '#bbb' }}>
+                                  {hasDrink ? formatVND(drinkPerPerson) : '0đ'}
+                                </span>
+                              </label>
+                            </td>
+
+                            {/* Tiền Xe */}
+                            <td style={{ padding: '10px', textAlign: 'center' }}>
+                              <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={hasVehicle}
+                                  onChange={() => togglePlayerVehicle(p.name)}
+                                  style={{ width: 19, height: 19, cursor: 'pointer', accentColor: '#1976d2' }}
+                                />
+                                <span style={{ fontSize: 11, fontWeight: hasVehicle ? 700 : 400, color: hasVehicle ? '#1976d2' : '#bbb' }}>
+                                  {hasVehicle ? formatVND(vehiclePerPerson) : '0đ'}
+                                </span>
+                              </label>
+                            </td>
+
+                            {/* Tiền Khác */}
+                            <td style={{ padding: '10px', textAlign: 'center' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder="0"
+                                  value={otherCosts[p.name] || ''}
+                                  onChange={(e) => {
+                                    const val = formatNumberInput(e.target.value);
+                                    setOtherCosts(prev => ({ ...prev, [p.name]: val }));
+                                  }}
+                                  style={{
+                                    width: 85,
+                                    padding: '5px 8px',
+                                    borderRadius: 6,
+                                    border: (otherCosts[p.name] && otherCosts[p.name] !== '0') ? '1.5px solid #7b1fa2' : '1px solid #ddd',
+                                    background: (otherCosts[p.name] && otherCosts[p.name] !== '0') ? '#faf5ff' : '#fff',
+                                    fontSize: 13,
+                                    fontWeight: 700,
+                                    textAlign: 'right',
+                                    color: '#7b1fa2',
+                                    outline: 'none',
+                                    boxSizing: 'border-box',
+                                  }}
+                                />
+                                <span style={{ fontSize: 11, fontWeight: 700, color: '#7b1fa2' }}>đ</span>
+                              </div>
+                            </td>
+
+                            {/* Tổng */}
+                            <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                              <div style={{
+                                fontSize: 14,
+                                fontWeight: 800,
+                                color: rowTotal === 0 ? '#8a8aaa' : '#c62828',
+                              }}>
+                                {formatVND(rowTotal)}
+                              </div>
+                              {rowTotal === 0 && (
+                                <div style={{ fontSize: 10, fontWeight: 700, color: '#2e7d32' }}>
+                                  Miễn phí
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ))}
+                  </tbody>
+
+                  {/* Table Footer Summary */}
+                  <tfoot>
+                    <tr style={{
+                      background: '#f8f9fa',
+                      borderTop: '2px solid #ddd',
+                      fontWeight: 800,
+                    }}>
+                      <td style={{ padding: '12px 14px', fontSize: 13, color: '#1a1a2e' }}>
+                        Tổng cộng ({allPlayers.length} người)
+                      </td>
+                      <td style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, color: '#2e7d32' }}>
+                        <div>{formatVND(numField * fieldPerPerson)}</div>
+                        <div style={{ fontSize: 10, fontWeight: 500, color: '#666' }}>({numField} người)</div>
+                      </td>
+                      <td style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, color: '#e65100' }}>
+                        <div>{formatVND(numDrink * drinkPerPerson)}</div>
+                        <div style={{ fontSize: 10, fontWeight: 500, color: '#666' }}>({numDrink} người)</div>
+                      </td>
+                      <td style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, color: '#1976d2' }}>
+                        <div>{formatVND(numVehicle * vehiclePerPerson)}</div>
+                        <div style={{ fontSize: 10, fontWeight: 500, color: '#666' }}>({numVehicle} người)</div>
+                      </td>
+                      <td style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, color: '#7b1fa2' }}>
+                        {formatVND(sumOther)}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 15, color: '#c62828', fontWeight: 900 }}>
+                        {formatVND(grandTotal)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {/* Modal Action Buttons */}
+              <div style={{
+                padding: '16px 24px',
+                borderTop: '1px solid #eee',
+                display: 'flex',
+                gap: 12,
+                background: '#fafafa',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}>
+                <div style={{ fontSize: 12, color: '#666' }}>
+                  Tổng thực thu: <b style={{ color: '#c62828', fontSize: 14 }}>{formatVND(grandTotal)}</b>
+                </div>
+
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    onClick={() => setShowSplitModal(false)}
+                    disabled={saving}
+                    style={{
+                      padding: '10px 20px',
+                      background: '#fff',
+                      border: '1px solid #ddd',
+                      borderRadius: 10,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      color: '#4a4a6a',
+                      fontSize: 13,
+                    }}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    onClick={executeSaveFromModal}
+                    disabled={saving}
+                    style={{
+                      padding: '10px 24px',
+                      background: 'linear-gradient(135deg, #1976d2, #2196f3)',
+                      border: 'none',
+                      borderRadius: 10,
+                      fontWeight: 700,
+                      cursor: saving ? 'not-allowed' : 'pointer',
+                      color: 'white',
+                      fontSize: 13,
+                      boxShadow: '0 4px 12px rgba(25,118,210,0.3)',
+                      opacity: saving ? 0.7 : 1,
+                    }}
+                  >
+                    {saving ? '⏳ Đang lưu...' : 'Đồng ý & Tính toán'}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL CONFIRM CHỐT THANH TOÁN */}
       {showFinalCheckoutModal && (
