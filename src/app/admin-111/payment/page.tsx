@@ -56,6 +56,8 @@ export default function PaymentPage() {
   const [splitDrinkPlayers, setSplitDrinkPlayers] = useState<string[]>([]);
   const [splitVehiclePlayers, setSplitVehiclePlayers] = useState<string[]>([]);
   const [showFinalCheckoutModal, setShowFinalCheckoutModal] = useState(false);
+  const [checkoutNote, setCheckoutNote] = useState('');
+  const [guestCost, setGuestCost] = useState('');
 
   // Format number with dots (e.g. 500000 -> "500.000")
   const formatNumberInput = (value: string): string => {
@@ -107,6 +109,13 @@ export default function PaymentPage() {
         }
         setOtherCosts(oc);
         
+        const guestPlayer = paymentData.playerPayments?.find(p => p.playerName === 'Team đối' || p.teamName === 'Team đối');
+        if (guestPlayer && guestPlayer.totalAmount > 0) {
+          setGuestCost(formatNumberInput(guestPlayer.totalAmount.toString()));
+        } else {
+          setGuestCost('');
+        }
+
         let lt = paymentData.matchPayment.losingTeams || [];
         if (lt.length === 0 && matchData?.teams?.length === 1) {
           lt = [{ teamName: matchData.teams[0].name, score: 0, drinkPercent: 100 }];
@@ -301,6 +310,7 @@ export default function PaymentPage() {
       const rawFieldCost = parseInt(parseFormattedNumber(fieldCost)) || 0;
       const rawDrinkCost = parseInt(parseFormattedNumber(drinkCost)) || 0;
       const rawVehicleCost = parseInt(parseFormattedNumber(vehicleCost)) || 0;
+      const rawGuestCost = parseInt(parseFormattedNumber(guestCost)) || 0;
 
       const numField = splitFieldPlayers.length;
       const numDrink = splitDrinkPlayers.length;
@@ -308,7 +318,7 @@ export default function PaymentPage() {
 
       const fieldPerPerson = numField > 0 ? Math.ceil(rawFieldCost / numField) : 0;
       const drinkPerPerson = numDrink > 0 ? Math.ceil(rawDrinkCost / numDrink) : 0;
-      const vehiclePerPerson = numVehicle > 0 ? Math.ceil(rawVehicleCost / numVehicle) : 0;
+      const vehiclePerPerson = rawVehicleCost; // Tiền xe là giá cố định / 1 người
 
       const allPlayers = matchInfo?.teams?.flatMap(t => t.players) || [];
 
@@ -318,7 +328,15 @@ export default function PaymentPage() {
         if (amt > 0) cleanOtherCosts[pName] = amt;
       }
 
-      const customPlayers = allPlayers.map(p => {
+      const customPlayers: Array<{
+        playerName: string;
+        teamName?: string;
+        fieldAmount: number;
+        drinkAmount: number;
+        vehicleAmount: number;
+        otherAmount: number;
+        totalAmount: number;
+      }> = allPlayers.map(p => {
         const hasField = splitFieldPlayers.includes(p.name);
         const hasDrink = splitDrinkPlayers.includes(p.name);
         const hasVehicle = splitVehiclePlayers.includes(p.name);
@@ -338,6 +356,19 @@ export default function PaymentPage() {
           totalAmount: pTotal,
         };
       });
+
+      // Thêm record thanh toán cho team đối / khách (để có thể quét QR thanh toán)
+      if (rawGuestCost > 0) {
+        customPlayers.push({
+          playerName: 'Team đối',
+          teamName: 'Team đối',
+          fieldAmount: rawGuestCost,
+          drinkAmount: 0,
+          vehicleAmount: 0,
+          otherAmount: 0,
+          totalAmount: rawGuestCost,
+        });
+      }
 
       // Update losingTeams excluded players (those not sharing drink)
       const updatedLosingTeams = losingTeams.map(lt => {
@@ -393,6 +424,7 @@ export default function PaymentPage() {
       setFieldCost('');
       setDrinkCost('');
       setVehicleCost('');
+      setGuestCost('');
       setVehiclePlayers([]);
       setSplitFieldPlayers([]);
       setSplitDrinkPlayers([]);
@@ -526,44 +558,63 @@ export default function PaymentPage() {
       const title = `CHỐT THANH TOÁN TRẬN  ${dateStr}${timeStr ? ` - ${timeStr}` : ''}${venueStr ? ` - ${venueStr}` : ''}`;
 
       const allPlayers = summary.playerPayments || [];
-      const unpaidPlayers = allPlayers.filter(p => !p.isPaid && p.totalAmount > 0);
 
-      const isQR = (m: string) => {
+      // Chi phí trận đấu
+      const rawFieldCost = parseInt(parseFormattedNumber(fieldCost)) || summary?.matchPayment?.fieldCost || 0;
+      const rawDrinkCost = parseInt(parseFormattedNumber(drinkCost)) || summary?.matchPayment?.drinkCost || 0;
+      const rawGuestCost = parseInt(parseFormattedNumber(guestCost)) || summary?.playerPayments?.find(p => p.playerName === 'Team đối' || p.teamName === 'Team đối')?.totalAmount || 0;
+      const totalOtherCost = Object.values(otherCosts).reduce((s, v) => s + (parseInt(parseFormattedNumber(v)) || 0), 0)
+        || (summary?.playerPayments ? summary.playerPayments.reduce((s, p) => s + (p.otherAmount || 0), 0) : 0)
+        || (summary?.matchPayment?.otherCosts ? Object.values(summary.matchPayment.otherCosts).reduce((s, v) => s + v, 0) : 0);
+
+      // Tiền xe cố định / 1 người -> Tổng tiền xe = tổng số tiền xe thu từ các cầu thủ (hoặc số người đi xe * tiền xe)
+      const totalVehicleCost = (summary?.playerPayments && summary.playerPayments.length > 0)
+        ? summary.playerPayments.reduce((s, p) => s + (p.vehicleAmount || 0), 0)
+        : (splitVehiclePlayers.length * (parseInt(parseFormattedNumber(vehicleCost)) || 0));
+
+      // Tổng cộng bao gồm tiền team đối (tiền khách) nếu có
+      const totalCost = (rawFieldCost + totalVehicleCost + rawDrinkCost + totalOtherCost + rawGuestCost) > 0
+        ? (rawFieldCost + totalVehicleCost + rawDrinkCost + totalOtherCost + rawGuestCost)
+        : (summary?.playerPayments?.reduce((s, p) => s + p.totalAmount, 0) || 0);
+
+      const isOtherPayment = (m: string) => {
         const clean = (m || '').replace(/[\[\]]/g, '').trim().toLowerCase();
-        return clean.includes('payos') || clean.includes('gateway') || clean.includes('kos') || clean.includes('qr');
+        return clean.includes('other') || clean.includes('tiền mặt') || clean === 'manual' || clean === 'thủ công';
       };
 
-      const qrCount  = allPlayers.filter(p => p.isPaid && isQR(p.paymentMethod)).length;
-      const qrAmount = allPlayers.filter(p => p.isPaid && isQR(p.paymentMethod)).reduce((s, p) => s + p.totalAmount, 0);
+      const otherAmount = allPlayers
+        .filter(p => p.isPaid && isOtherPayment(p.paymentMethod))
+        .reduce((s, p) => s + p.totalAmount, 0);
 
-      const appCount  = allPlayers.filter(p => p.isPaid && p.paymentMethod === 'app').length;
-      const appAmount = allPlayers.filter(p => p.isPaid && p.paymentMethod === 'app').reduce((s, p) => s + p.totalAmount, 0);
-
-      const otherCount  = allPlayers.filter(p => p.isPaid && p.paymentMethod === 'other').length;
-      const otherAmount = allPlayers.filter(p => p.isPaid && p.paymentMethod === 'other').reduce((s, p) => s + p.totalAmount, 0);
-
-      const unpaidAmount = unpaidPlayers.reduce((s, p) => s + p.totalAmount, 0);
-      const totalAll = allPlayers.reduce((s, p) => s + p.totalAmount, 0);
-      const paidDigital = qrAmount + appAmount;
+      const remainingAmount = totalCost - otherAmount;
 
       const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(n);
 
-      const unpaidList = unpaidPlayers.length > 0
-        ? `\nDanh sách chưa thanh toán (${unpaidPlayers.length} người):\n` +
-          unpaidPlayers.map((p, i) => `${i + 1}. ${p.playerName} (${p.teamName}): ${fmt(p.totalAmount)}đ`).join('\n')
-        : '';
+      const lines = [
+        `Sân: ${fmt(rawFieldCost)}đ`,
+        `Gửi xe: ${fmt(totalVehicleCost)}đ`,
+        `Nước: ${fmt(rawDrinkCost)}đ`,
+        `Khác: ${fmt(totalOtherCost)}đ`,
+      ];
 
-      const body = [
-        `QR Ngân Hàng x ${qrCount} người: ${fmt(qrAmount)}đ`,
-        `App (Bóng) x ${appCount} người: ${fmt(appAmount)}đ`,
-        `Khác/Tiền Mặt: x ${otherCount} người: ${fmt(otherAmount)}đ`,
-        unpaidList,
+      if (rawGuestCost > 0) {
+        lines.push(`Team đối: ${fmt(rawGuestCost)}đ`);
+      }
+
+      lines.push(
         '----------------------------------------------',
-        `Tổng cộng: ${fmt(totalAll)}`,
-        `- QR Ngân Hàng + App (Bóng): ${fmt(paidDigital)}đ`,
-        `- Khác/Tiền Mặt: ${fmt(otherAmount)}đ`,
-        `- Chưa thanh toán: ${fmt(unpaidAmount)}đ`,
-      ].join('\n');
+        `Tổng cộng: ${fmt(totalCost)}đ`,
+        `Khác/Tiền Mặt: ${fmt(otherAmount)}đ`,
+        '----------------------------------------------',
+        `Còn lại: ${fmt(remainingAmount)}đ`,
+      );
+
+      if (checkoutNote && checkoutNote.trim()) {
+        const safeNote = checkoutNote.trim().replace(/([_*`\[])/g, '\\$1');
+        lines.push(`Note: ${safeNote}`);
+      }
+
+      const body = lines.join('\n');
 
       const res = await fetch('/api/notify', {
         method: 'POST',
@@ -573,6 +624,7 @@ export default function PaymentPage() {
 
       if (!res.ok) throw new Error('Gửi thông báo thất bại');
       toast.success('📣 Đã gửi thông báo Chốt Thanh Toán!');
+      setCheckoutNote('');
 
       // Step 3: Tự động reset trận đấu (giống lệnh /reset) để làm sạch dữ liệu cho trận sau
       try {
@@ -658,14 +710,25 @@ export default function PaymentPage() {
             />
           </div>
           <div>
-            <label style={labelStyle}>Tiền xe (VND) - optional</label>
+            <label style={labelStyle}>Tiền xe (VND/người) - optional</label>
             <input
               style={inputStyle}
               type="text"
               inputMode="numeric"
-              placeholder="VD: 100.000"
+              placeholder="VD: 10.000"
               value={vehicleCost}
               onChange={e => setVehicleCost(formatNumberInput(e.target.value))}
+            />
+          </div>
+          <div>
+            <label style={labelStyle}>Tiền khách (VND) - optional</label>
+            <input
+              style={inputStyle}
+              type="text"
+              inputMode="numeric"
+              placeholder="VD: 300.000"
+              value={guestCost}
+              onChange={e => setGuestCost(formatNumberInput(e.target.value))}
             />
           </div>
         </div>
@@ -1125,6 +1188,89 @@ export default function PaymentPage() {
               </div>
             );
           })}
+
+          {/* Team đối / Khách (nếu có record thanh toán) */}
+          {(() => {
+            const otherPlayers = playerPayments.filter(p => !teams.some(t => t.name === p.teamName));
+            if (otherPlayers.length === 0) return null;
+            const otherPaidCount = otherPlayers.filter(p => p.isPaid).length;
+
+            return (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{
+                  fontSize: 13, fontWeight: 700, color: '#6a1b9a',
+                  marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    🤝 Team đối / Khách ({otherPlayers.length} đội/người)
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#6a1b9a' }}>
+                      — Phí khách ngoài (Có thể quét QR thanh toán)
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 11, color: '#8a8aaa', fontWeight: 600 }}>
+                    {otherPaidCount}/{otherPlayers.length} đã thanh toán
+                  </span>
+                </div>
+
+                <div style={{
+                  overflowX: 'auto',
+                  borderRadius: 12,
+                  border: '1px solid #eee',
+                  boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
+                  background: 'white',
+                }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: '#f8f9fa', borderBottom: '2px solid #eee', color: '#8a8aaa', fontSize: 11, textAlign: 'left' }}>
+                        <th style={{ padding: '10px 14px' }}>Tên</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'right' }}>Số tiền</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'center' }}>Trạng thái</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'center' }}>PTTT</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'center' }}>Hành động</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {otherPlayers.map(pp => (
+                        <tr key={pp.id} style={{ borderBottom: '1px solid #f0f0f0', background: pp.isPaid ? 'rgba(46,125,50,0.02)' : '#fff' }}>
+                          <td style={{ padding: '12px 14px', fontWeight: 700, color: '#1a1a2e' }}>
+                            🤝 {pp.playerName}
+                          </td>
+                          <td style={{ padding: '12px 12px', textAlign: 'right', fontWeight: 800, color: pp.isPaid ? '#2e7d32' : '#c62828' }}>
+                            {formatVND(pp.totalAmount)}
+                          </td>
+                          <td style={{ padding: '12px 12px', textAlign: 'center' }}>
+                            <span style={{
+                              display: 'inline-block', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
+                              background: pp.isPaid ? 'rgba(46,125,50,0.1)' : 'rgba(198,40,40,0.1)',
+                              color: pp.isPaid ? '#2e7d32' : '#c62828',
+                            }}>
+                              {pp.isPaid ? '✓ Đã TT' : 'Chưa TT'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '12px 12px', textAlign: 'center', fontSize: 12, color: '#666' }}>
+                            {pp.isPaid ? labelForMethod(pp.paymentMethod) : '—'}
+                          </td>
+                          <td style={{ padding: '12px 12px', textAlign: 'center' }}>
+                            <button
+                              onClick={() => openPayModal(pp)}
+                              style={{
+                                padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                                border: pp.isPaid ? '1px solid #ccc' : 'none',
+                                background: pp.isPaid ? '#f5f5f5' : 'linear-gradient(135deg, #2e7d32, #43a047)',
+                                color: pp.isPaid ? '#666' : '#fff',
+                              }}
+                            >
+                              {pp.isPaid ? 'Bỏ xác nhận' : 'Xác nhận TT'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1288,6 +1434,7 @@ export default function PaymentPage() {
         const rawFieldCost = parseInt(parseFormattedNumber(fieldCost)) || 0;
         const rawDrinkCost = parseInt(parseFormattedNumber(drinkCost)) || 0;
         const rawVehicleCost = parseInt(parseFormattedNumber(vehicleCost)) || 0;
+        const rawGuestCost = parseInt(parseFormattedNumber(guestCost)) || 0;
 
         const numField = splitFieldPlayers.length;
         const numDrink = splitDrinkPlayers.length;
@@ -1295,7 +1442,7 @@ export default function PaymentPage() {
 
         const fieldPerPerson = numField > 0 ? Math.ceil(rawFieldCost / numField) : 0;
         const drinkPerPerson = numDrink > 0 ? Math.ceil(rawDrinkCost / numDrink) : 0;
-        const vehiclePerPerson = numVehicle > 0 ? Math.ceil(rawVehicleCost / numVehicle) : 0;
+        const vehiclePerPerson = rawVehicleCost; // Tiền xe là giá cố định / 1 người
 
         const allPlayers = matchInfo?.teams?.flatMap(t => t.players) || [];
         const allNames = allPlayers.map(p => p.name);
@@ -1309,7 +1456,7 @@ export default function PaymentPage() {
         for (const [pName, valStr] of Object.entries(otherCosts)) {
           sumOther += parseInt(parseFormattedNumber(valStr)) || 0;
         }
-        const grandTotal = (numField * fieldPerPerson) + (numDrink * drinkPerPerson) + (numVehicle * vehiclePerPerson) + sumOther;
+        const grandTotal = (numField * fieldPerPerson) + (numDrink * drinkPerPerson) + (numVehicle * vehiclePerPerson) + sumOther + rawGuestCost;
 
         return (
           <div style={{
@@ -1366,7 +1513,7 @@ export default function PaymentPage() {
                 background: '#fff',
                 borderBottom: '1px solid #eee',
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
                 gap: 12,
               }}>
                 <div>
@@ -1399,16 +1546,30 @@ export default function PaymentPage() {
                 </div>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#1976d2', marginBottom: 4 }}>
-                    <span>🚗 TỔNG TIỀN XE</span>
-                    <span>{numVehicle > 0 ? `${formatVND(vehiclePerPerson)}/ng (${numVehicle} ng)` : '0đ'}</span>
+                    <span>🚗 TIỀN XE / NGƯỜI</span>
+                    <span>{numVehicle > 0 ? `Tổng: ${formatVND(numVehicle * vehiclePerPerson)} (${numVehicle} ng)` : `${formatVND(vehiclePerPerson)}/ng`}</span>
                   </div>
                   <input
                     style={{ ...inputStyle, padding: '8px 12px', fontSize: 14, fontWeight: 700, borderColor: '#1976d2' }}
                     type="text"
                     inputMode="numeric"
-                    placeholder="VD: 100.000"
+                    placeholder="VD: 10.000"
                     value={vehicleCost}
                     onChange={e => setVehicleCost(formatNumberInput(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: '#6a1b9a', marginBottom: 4 }}>
+                    <span>🤝 TIỀN KHÁCH / TEAM ĐỐI</span>
+                    <span>{rawGuestCost > 0 ? formatVND(rawGuestCost) : '0đ'}</span>
+                  </div>
+                  <input
+                    style={{ ...inputStyle, padding: '8px 12px', fontSize: 14, fontWeight: 700, borderColor: '#6a1b9a' }}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 300.000"
+                    value={guestCost}
+                    onChange={e => setGuestCost(formatNumberInput(e.target.value))}
                   />
                 </div>
               </div>
@@ -1627,6 +1788,19 @@ export default function PaymentPage() {
                         );
                       })
                     ))}
+                    {rawGuestCost > 0 && (
+                      <tr style={{ background: 'rgba(106, 27, 154, 0.04)', borderBottom: '1px solid #eee' }}>
+                        <td style={{ padding: '12px 14px', fontSize: 13, fontWeight: 700, color: '#6a1b9a' }}>
+                          🤝 Team đối (Khách)
+                        </td>
+                        <td colSpan={4} style={{ padding: '12px 10px', textAlign: 'center', fontSize: 12, color: '#6a1b9a', fontStyle: 'italic' }}>
+                          Phí team đối / khách (Tự động tạo record QR thanh toán)
+                        </td>
+                        <td style={{ padding: '12px 14px', textAlign: 'right', fontSize: 14, fontWeight: 800, color: '#6a1b9a' }}>
+                          {formatVND(rawGuestCost)}
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
 
                   {/* Table Footer Summary */}
@@ -1788,33 +1962,90 @@ export default function PaymentPage() {
               </div>
             </div>
 
-            {/* PAYMENT SUMMARY INFO */}
-            {summary && (
-              <div style={{
-                background: '#f8f9fa',
-                borderRadius: '12px',
-                padding: '12px 14px',
-                marginBottom: '20px',
-                fontSize: '12.5px',
-                color: '#444',
-                lineHeight: 1.7,
-                border: '1px solid #eee',
-              }}>
-                <div>
-                  <b>Tiền sân:</b> {formatVND(parseInt(parseFormattedNumber(fieldCost)) || 0)} | <b>Tiền nước:</b> {formatVND(parseInt(parseFormattedNumber(drinkCost)) || 0)}
-                  {vehicleCost && ` | `}<b>{vehicleCost ? 'Tiền xe:' : ''}</b>{vehicleCost ? ` ${formatVND(parseInt(parseFormattedNumber(vehicleCost)) || 0)}/người` : ''}
-                  {Object.values(otherCosts).some(v => (parseInt(parseFormattedNumber(v)) || 0) > 0) && (
-                    <> | <b>Chi phí khác:</b> {formatVND(Object.values(otherCosts).reduce((s, v) => s + (parseInt(parseFormattedNumber(v)) || 0), 0))}</>
-                  )}
-                </div>
-                <div><b>Đã thanh toán:</b> {paidCount}/{playerPayments.length} người ({formatVND(paidAmount)})</div>
-                {playerPayments.length - paidCount > 0 && (
-                  <div style={{ color: '#c62828', fontWeight: 700 }}>
-                    <b>Chưa thanh toán:</b> {playerPayments.length - paidCount} người ({formatVND(totalAmount - paidAmount)})
+            {/* NOTE INPUT */}
+            <div style={{ marginBottom: '16px' }}>
+              <label style={{ fontSize: '12px', fontWeight: 700, color: '#333', display: 'block', marginBottom: '6px' }}>
+                📝 Ghi chú (Note) - <i>nếu có</i>
+              </label>
+              <textarea
+                rows={2}
+                value={checkoutNote}
+                onChange={(e) => setCheckoutNote(e.target.value)}
+                placeholder="Nhập ghi chú gửi kèm nếu có..."
+                style={{
+                  width: '100%',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  border: '1.5px solid #ddd',
+                  fontSize: '13px',
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                  resize: 'vertical',
+                  fontFamily: 'inherit',
+                }}
+              />
+            </div>
+
+            {/* PREVIEW NỘI DUNG GỬI TELEGRAM */}
+            {summary && (() => {
+              const modalRawFieldCost = parseInt(parseFormattedNumber(fieldCost)) || summary?.matchPayment?.fieldCost || 0;
+              const modalRawDrinkCost = parseInt(parseFormattedNumber(drinkCost)) || summary?.matchPayment?.drinkCost || 0;
+              const modalRawGuestCost = parseInt(parseFormattedNumber(guestCost)) || summary?.playerPayments?.find(p => p.playerName === 'Team đối' || p.teamName === 'Team đối')?.totalAmount || 0;
+              const modalTotalOtherCost = Object.values(otherCosts).reduce((s, v) => s + (parseInt(parseFormattedNumber(v)) || 0), 0)
+                || (summary?.playerPayments ? summary.playerPayments.reduce((s, p) => s + (p.otherAmount || 0), 0) : 0)
+                || (summary?.matchPayment?.otherCosts ? Object.values(summary.matchPayment.otherCosts).reduce((s, v) => s + v, 0) : 0);
+
+              const modalTotalVehicleCost = (summary?.playerPayments && summary.playerPayments.length > 0)
+                ? summary.playerPayments.reduce((s, p) => s + (p.vehicleAmount || 0), 0)
+                : (splitVehiclePlayers.length * (parseInt(parseFormattedNumber(vehicleCost)) || 0));
+
+              const modalTotalCost = (modalRawFieldCost + modalTotalVehicleCost + modalRawDrinkCost + modalTotalOtherCost + modalRawGuestCost) > 0
+                ? (modalRawFieldCost + modalTotalVehicleCost + modalRawDrinkCost + modalTotalOtherCost + modalRawGuestCost)
+                : (summary?.playerPayments?.reduce((s, p) => s + p.totalAmount, 0) || 0);
+
+              const isOther = (m: string) => {
+                const clean = (m || '').replace(/[\[\]]/g, '').trim().toLowerCase();
+                return clean.includes('other') || clean.includes('tiền mặt') || clean === 'manual' || clean === 'thủ công';
+              };
+
+              const modalOtherAmount = (summary?.playerPayments || [])
+                .filter(p => p.isPaid && isOther(p.paymentMethod))
+                .reduce((s, p) => s + p.totalAmount, 0);
+
+              const modalRemaining = modalTotalCost - modalOtherAmount;
+
+              return (
+                <div style={{
+                  background: '#f8f9fa',
+                  borderRadius: '12px',
+                  padding: '12px 14px',
+                  marginBottom: '20px',
+                  fontSize: '12.5px',
+                  color: '#444',
+                  lineHeight: 1.6,
+                  border: '1px solid #eee',
+                }}>
+                  <div style={{ fontWeight: 700, color: '#1a1a2e', marginBottom: 6, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span>📢</span> Preview nội dung gửi Telegram:
                   </div>
-                )}
-              </div>
-            )}
+                  <div style={{ background: '#fff', border: '1px dashed #ddd', borderRadius: '8px', padding: '10px 12px', fontFamily: 'monospace, sans-serif' }}>
+                    <div>Sân: {formatVND(modalRawFieldCost)}</div>
+                    <div>Gửi xe: {formatVND(modalTotalVehicleCost)}</div>
+                    <div>Nước: {formatVND(modalRawDrinkCost)}</div>
+                    <div>Khác: {formatVND(modalTotalOtherCost)}</div>
+                    {modalRawGuestCost > 0 && <div>Team đối: {formatVND(modalRawGuestCost)}</div>}
+                    <div style={{ color: '#aaa', margin: '3px 0' }}>----------------------------------------------</div>
+                    <div><b>Tổng cộng: {formatVND(modalTotalCost)}</b></div>
+                    <div>Khác/Tiền Mặt: {formatVND(modalOtherAmount)}</div>
+                    <div style={{ color: '#aaa', margin: '3px 0' }}>----------------------------------------------</div>
+                    <div style={{ color: '#2e7d32', fontWeight: 800 }}>Còn lại: {formatVND(modalRemaining)}</div>
+                    {checkoutNote.trim() && (
+                      <div style={{ color: '#1565c0', fontStyle: 'italic', marginTop: 4 }}>Note: {checkoutNote.trim()}</div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* MODAL ACTIONS */}
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>

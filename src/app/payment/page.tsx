@@ -231,7 +231,7 @@ export default function PublicPaymentPage() {
             {summary!.matchPayment!.vehicleCost > 0 && (
               <div>
                 <div style={{ fontSize: 10, color: '#8a8aaa', textTransform: 'uppercase', letterSpacing: 1 }}>Xe</div>
-              
+                <div style={{ fontSize: 15, fontWeight: 700, color: '#1976d2' }}>{formatVND(summary!.matchPayment!.vehicleCost)}/ng</div>
               </div>
             )}
           </div>
@@ -387,6 +387,92 @@ export default function PublicPaymentPage() {
                 </div>
               );
             })}
+
+            {/* Team đối / Khách (nếu có) */}
+            {(() => {
+              const otherPlayers = playerPayments.filter(p => !teams.some(t => t.name === p.teamName));
+              if (otherPlayers.length === 0) return null;
+              return (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{
+                    fontSize: 13, fontWeight: 700, marginBottom: 8, display: 'flex',
+                    alignItems: 'center', gap: 6,
+                    color: '#6a1b9a',
+                  }}>
+                    🤝 Team đối / Khách
+                    <span style={{ fontSize: 11, color: '#8a8aaa', fontWeight: 600 }}>
+                      — Thanh toán qua QR / Chuyển khoản
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {otherPlayers.map(pp => {
+                      const isSelected = selectedIds.has(pp.id);
+                      return (
+                        <div
+                          key={pp.id}
+                          onClick={() => !pp.isPaid && toggleSelect(pp.id)}
+                          style={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                            padding: '12px 14px', borderRadius: 12,
+                            background: pp.isPaid
+                              ? 'rgba(46,125,50,0.06)'
+                              : isSelected
+                                ? 'rgba(229,57,53,0.06)'
+                                : '#fff',
+                            border: `1.5px solid ${pp.isPaid
+                              ? 'rgba(46,125,50,0.2)'
+                              : isSelected
+                                ? 'rgba(229,57,53,0.25)'
+                                : 'rgba(0,0,0,0.08)'}`,
+                            cursor: pp.isPaid ? 'default' : 'pointer',
+                            transition: 'all 0.15s',
+                            opacity: pp.isPaid ? 0.65 : 1,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            {!pp.isPaid && (
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelect(pp.id)}
+                                style={{ width: 18, height: 18, accentColor: '#c62828', cursor: 'pointer' }}
+                              />
+                            )}
+                            <div>
+                              <div style={{
+                                fontSize: 14, fontWeight: 600,
+                                color: pp.isPaid ? '#2e7d32' : '#1a1a2e',
+                                textDecoration: pp.isPaid ? 'line-through' : 'none',
+                              }}>
+                                🤝 {pp.playerName}
+                              </div>
+                              {pp.isPaid && (
+                                <div style={{ fontSize: 11, color: '#2e7d32', marginTop: 2, fontWeight: 600 }}>
+                                  <CheckCircle size={14} style={{ display: 'inline', verticalAlign: 'middle' }} /> Đã thanh toán
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{ textAlign: 'right' }}>
+                            <div style={{
+                              fontSize: 14, fontWeight: 700,
+                              color: pp.isPaid ? '#2e7d32' : '#c62828',
+                            }}>
+                              {formatVND(pp.totalAmount)}
+                            </div>
+                            <div style={{ fontSize: 10, color: '#8a8aaa' }}>
+                              Phí team đối
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Right: Invoice */}

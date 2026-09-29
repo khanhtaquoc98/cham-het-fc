@@ -203,6 +203,7 @@ export async function calculateAndSavePlayerPayments(
   overrideOtherCosts?: Record<string, number>,
   customPlayers?: Array<{
     playerName: string;
+    teamName?: string;
     fieldAmount: number;
     drinkAmount: number;
     vehicleAmount: number;
@@ -251,7 +252,7 @@ export async function calculateAndSavePlayerPayments(
     }> = [];
 
     for (const cp of customPlayers) {
-      let teamName = matchData.teams[0]?.name || 'HOME';
+      let teamName = cp.teamName || matchData.teams[0]?.name || 'HOME';
       let foundPlayer = null;
       for (const t of matchData.teams) {
         const p = t.players.find(tp => tp.name === cp.playerName);
