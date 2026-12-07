@@ -227,7 +227,8 @@ export async function GET(request: Request) {
         };
         return NextResponse.json({ data: configFromThirdParty });
       }
-      return NextResponse.json({ data: savedConfig });
+      // API bên thứ ba lỗi -> không trả activeVote / total_voters cũ đã lưu trong DB
+      return NextResponse.json({ data: { ...savedConfig, activeVote: null, total_voters: 0 } });
     }
 
 

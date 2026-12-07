@@ -91,7 +91,9 @@ export default function VoteFloatingWidget({ initialVoteConfig, initialMatchData
         const vData = await vRes.json();
 
         // 1. Lọc danh sách vắng mặt (options: [0]) và đi đá từ activeVote
-        const activeVoteData = vData.activeVote || cfg?.activeVote || voteConfig?.activeVote;
+        // Chỉ tin activeVote từ API voters: nếu trả về null/rỗng thì bong bóng hiển thị rỗng,
+        // không fallback sang activeVote cũ lưu trong config (dễ hiện danh sách của trận trước).
+        const activeVoteData = vData.activeVote;
         const absentNames: string[] = [];
         const attendingNames: string[] = [];
 
@@ -283,7 +285,8 @@ export default function VoteFloatingWidget({ initialVoteConfig, initialMatchData
   const isThirdParty = Boolean(voteConfig && voteConfig.provider === 'third_party');
   const benchCount = isThirdParty ? 0 : appVoters.length;
   const pollTitle = voteConfig?.title || 'Điểm danh trận đấu';
-  const teleCount = typeof voteConfig?.total_voters === 'number' ? voteConfig.total_voters : thirdPartyVoters.length;
+  // Đếm theo danh sách thực tế đã tải (tránh số total_voters cũ trong config khi activeVote rỗng)
+  const teleCount = isLoading && typeof voteConfig?.total_voters === 'number' ? voteConfig.total_voters : thirdPartyVoters.length;
   const totalCount = isThirdParty ? teleCount : (benchCount + teleCount);
 
   const handleCopyZaloCmd = (e?: React.MouseEvent) => {
