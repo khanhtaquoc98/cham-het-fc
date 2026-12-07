@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import payos from '@/lib/payos';
 import { supabase } from '@/lib/supabase';
-import { createKosPayment, getKosGatewayUrl } from '@/lib/kos';
+import { buildKosCheckoutUrl, warmKosGateway } from '@/lib/kos';
 
 export async function POST(request: Request) {
   try {
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     // Lấy thông tin player_payments
     const { data: playerPayments, error } = await supabase
       .from('player_payments')
-      .select('*')
+      .select('id, player_name, total_amount')
       .in('id', playerPaymentIds);
 
     if (error || !playerPayments || playerPayments.length === 0) {
@@ -40,23 +40,7 @@ export async function POST(request: Request) {
       price: p.total_amount || 0,
     }));
 
-    // Lưu order vào DB trước khi gọi PayOS
-    const { data: orderData, error: orderError } = await supabase
-      .from('payment_orders')
-      .insert({
-        order_code: orderCode,
-        player_payment_ids: playerPaymentIds,
-        amount: totalAmount,
-        status: 'pending',
-        description,
-      })
-      .select()
-      .single();
-
-    if (orderError) {
-      console.error('Failed to save order:', orderError);
-      return NextResponse.json({ error: 'Failed to create order' }, { status: 500 });
-    }
+    let orderId: string;
 
     // Xác định baseUrl động từ header request để hỗ trợ test localhost
     const host = request.headers.get('host') || 'localhost:3000';
@@ -67,59 +51,70 @@ export async function POST(request: Request) {
     const paymentType = process.env.PAYMENT_TYPE || 'PAYOS';
 
     if (paymentType === 'KOS') {
-      const gatewayUrl = getKosGatewayUrl();
+      // KOS: dựng checkout URL ngay (trang /checkout của gateway tự đăng ký pending payment),
+      // rồi lưu order chỉ với 1 lần insert -> không còn chờ gateway (cold start) + 2 lần update.
       const uniqueContent = `CHAMHETFC ${orderCode}`;
-      const callbackUrl = `${baseUrl}/payment/result?orderCode=${orderCode}`;
-      const cancelUrl = `${baseUrl}/payment/result?orderCode=${orderCode}&status=cancelled`;
+      checkoutUrl = buildKosCheckoutUrl({
+        orderId: String(orderCode),
+        amount: totalAmount,
+        content: uniqueContent,
+        callbackUrl: `${baseUrl}/payment/result?orderCode=${orderCode}`,
+        cancelUrl: `${baseUrl}/payment/result?orderCode=${orderCode}&status=cancelled`,
+      });
 
-      try {
-        const kosRes = await createKosPayment({
-          orderId: String(orderCode),
-          amount: totalAmount,
-          content: uniqueContent,
-          callbackUrl,
-          cancelUrl,
-        });
-
-        if (kosRes?.checkout_url) {
-          checkoutUrl = kosRes.checkout_url;
-        } else {
-          throw new Error('KOS Gateway did not return checkout_url');
-        }
-      } catch (kosErr) {
-        console.warn('Direct KOS payment creation API failed, falling back to direct URL:', kosErr);
-        checkoutUrl = `${gatewayUrl}/checkout` +
-          `?amount=${totalAmount}` +
-          `&content=${encodeURIComponent(uniqueContent)}` +
-          `&orderId=${orderCode}` +
-          `&orderCode=${orderCode}` +
-          `&callback=${encodeURIComponent(callbackUrl)}` +
-          `&cancel_url=${encodeURIComponent(cancelUrl)}`;
-      }
-
-      // Cập nhật mô tả trong database thành uniqueContent cho khớp đối soát
-      await supabase
+      const { data: orderData, error: orderError } = await supabase
         .from('payment_orders')
-        .update({ description: uniqueContent })
-        .eq('id', orderData.id);
+        .insert({
+          order_code: orderCode,
+          player_payment_ids: playerPaymentIds,
+          amount: totalAmount,
+          status: 'pending',
+          description: uniqueContent,
+          checkout_url: checkoutUrl,
+        })
+        .select('id')
+        .single();
+
+      if (orderError || !orderData) {
+        console.error('Failed to save order:', orderError);
+        return NextResponse.json({ error: 'Failed to create order' }, { status: 500 });
+      }
+      orderId = orderData.id;
     } else {
-      // Tạo payment link qua PayOS
+      // PayOS: cần order id để dựng returnUrl
+      const { data: orderData, error: orderError } = await supabase
+        .from('payment_orders')
+        .insert({
+          order_code: orderCode,
+          player_payment_ids: playerPaymentIds,
+          amount: totalAmount,
+          status: 'pending',
+          description,
+        })
+        .select('id')
+        .single();
+
+      if (orderError || !orderData) {
+        console.error('Failed to save order:', orderError);
+        return NextResponse.json({ error: 'Failed to create order' }, { status: 500 });
+      }
+      orderId = orderData.id;
+
       const paymentLink = await payos.paymentRequests.create({
         orderCode,
         amount: totalAmount,
         description,
         items,
-        returnUrl: `${baseUrl}/payment/result?orderCode=${orderCode}&orderId=${orderData.id}`,
-        cancelUrl: `${baseUrl}/payment/result?orderCode=${orderCode}&orderId=${orderData.id}&status=cancelled`,
+        returnUrl: `${baseUrl}/payment/result?orderCode=${orderCode}&orderId=${orderId}`,
+        cancelUrl: `${baseUrl}/payment/result?orderCode=${orderCode}&orderId=${orderId}&status=cancelled`,
       });
       checkoutUrl = paymentLink.checkoutUrl;
-    }
 
-    // Cập nhật checkout URL vào order
-    await supabase
-      .from('payment_orders')
-      .update({ checkout_url: checkoutUrl })
-      .eq('id', orderData.id);
+      await supabase
+        .from('payment_orders')
+        .update({ checkout_url: checkoutUrl })
+        .eq('id', orderId);
+    }
 
     const qrCodeUrl = `https://img.vietqr.io/image/TIMO-0934860931-compact2.png?amount=${totalAmount}&addInfo=${encodeURIComponent(`CHAMHETFC ${orderCode}`)}&accountName=TA%20QUOC%20KHANH`;
 
@@ -127,11 +122,22 @@ export async function POST(request: Request) {
       checkoutUrl,
       qrCodeUrl,
       orderCode,
-      orderId: orderData.id,
+      orderId,
       content: `CHAMHETFC ${orderCode}`,
     });
   } catch (err: any) {
     console.error('Checkout error:', err);
     return NextResponse.json({ error: err?.message || 'Failed to create payment' }, { status: 500 });
   }
+}
+
+/**
+ * Warm-up: client gọi khi user bắt đầu chọn người cần thanh toán,
+ * để function này + KOS gateway đã "nóng" trước khi bấm nút.
+ */
+export async function GET() {
+  if ((process.env.PAYMENT_TYPE || 'PAYOS') === 'KOS') {
+    await warmKosGateway();
+  }
+  return new NextResponse(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 }

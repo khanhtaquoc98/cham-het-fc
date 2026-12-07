@@ -29,6 +29,42 @@ export const getKosCallbackSecret = () =>
   'super-secret-callback-token';
 
 /**
+ * Dựng trực tiếp URL trang checkout của KOS Gateway (không cần gọi API).
+ * Trang /checkout của gateway tự đăng ký pending payment nếu chưa có,
+ * nên không cần round-trip server-to-server tới /api/v1/payment/create.
+ */
+export function buildKosCheckoutUrl(params: {
+  orderId: string;
+  amount: number;
+  content: string;
+  callbackUrl?: string;
+  cancelUrl?: string;
+}): string {
+  const qs = new URLSearchParams({
+    orderId: params.orderId,
+    amount: String(params.amount),
+    content: params.content.toUpperCase().trim(),
+  });
+  if (params.callbackUrl) qs.set('callback', params.callbackUrl);
+  if (params.cancelUrl) qs.set('cancel_url', params.cancelUrl);
+  return `${getKosGatewayUrl()}/checkout?${qs.toString()}`;
+}
+
+/**
+ * "Đánh thức" serverless function của KOS Gateway (tránh cold start khi user bấm thanh toán).
+ */
+export async function warmKosGateway(): Promise<void> {
+  try {
+    await fetch(`${getKosGatewayUrl()}/favicon.ico`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    // ignore – chỉ là warm-up
+  }
+}
+
+/**
  * Gọi API POST /api/v1/payment/create trên KOS Webhook Gateway
  */
 export async function createKosPayment(

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { PaymentSummary, LosingTeam } from '@/types/payment';
 import { Team } from '@/types/match';
@@ -59,6 +59,16 @@ export default function PublicPaymentPage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Warm-up checkout API + payment gateway ngay khi user bắt đầu chọn người,
+  // để lúc bấm "Thanh toán" không phải chờ cold start.
+  const warmedRef = useRef(false);
+  useEffect(() => {
+    if (selectedIds.size > 0 && !warmedRef.current) {
+      warmedRef.current = true;
+      fetch('/api/payment/checkout', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    }
+  }, [selectedIds]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
