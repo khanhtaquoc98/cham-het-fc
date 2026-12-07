@@ -17,7 +17,7 @@ export const DEFAULT_VOTE_CONFIG: TeleVoteConfig = {
 };
 
 const VOTE_CONFIG_KEY = 'config_vote_tele';
-const THIRD_PARTY_API_URL = 'https://api-production-6834.up.railway.app/api/bot-storage';
+const THIRD_PARTY_API_URL = 'https://136-244-94-60.sslip.io/api/bot-storage';
 
 function parseBenchNames(benchData: any): string[] {
   if (!Array.isArray(benchData)) return [];
@@ -115,7 +115,7 @@ export async function GET(request: Request) {
     // Handle fetching voters
     if (action === 'voters') {
       let teleVoters: { user_name: string; option_ids: number[] | string; choice?: string; platform?: string }[] = [];
-      let absentVoters: { user_name: string; option_ids: number[] | string; choice?: string; platform?: string }[] = [];
+      const absentVoters: { user_name: string; option_ids: number[] | string; choice?: string; platform?: string }[] = [];
       let rawActiveVote: any = null;
 
       if (isThirdParty) {
