@@ -60,13 +60,17 @@ export default function PublicPaymentPage() {
     fetchData();
   }, [fetchData]);
 
-  // Warm-up checkout API + payment gateway ngay khi user bắt đầu chọn người,
+  // Warm-up checkout API + payment gateway ngay khi mở trang và lần đầu chọn người,
   // để lúc bấm "Thanh toán" không phải chờ cold start.
-  const warmedRef = useRef(false);
+  const warmedRef = useRef(0);
   useEffect(() => {
-    if (selectedIds.size > 0 && !warmedRef.current) {
-      warmedRef.current = true;
-      fetch('/api/payment/checkout', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    const warm = () => fetch('/api/payment/checkout', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    if (warmedRef.current === 0) {
+      warmedRef.current = 1;
+      warm();
+    } else if (warmedRef.current === 1 && selectedIds.size > 0) {
+      warmedRef.current = 2;
+      warm();
     }
   }, [selectedIds]);
 

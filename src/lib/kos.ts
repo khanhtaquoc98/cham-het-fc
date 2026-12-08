@@ -55,7 +55,7 @@ export function buildKosCheckoutUrl(params: {
  */
 export async function warmKosGateway(): Promise<void> {
   try {
-    await fetch(`${getKosGatewayUrl()}/favicon.ico`, {
+    await fetch(`${getKosGatewayUrl()}/api/ping`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(8000),
     });

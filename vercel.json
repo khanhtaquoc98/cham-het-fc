@@ -4,5 +4,8 @@
       "path": "/api/push/auto-notify",
       "schedule": "00 10 * * *"
     }
+  ],
+  "regions": [
+    "sin1"
   ]
 }
